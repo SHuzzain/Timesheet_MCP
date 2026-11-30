@@ -17,6 +17,15 @@ const READ_ONLY = { readOnlyHint: true, destructiveHint: false };
 /** ChatGPT treats non-readOnly tools as write actions and asks permission first. */
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: true };
 
+/** ChatGPT often resets MCP sessions between tool batches — pass this every time. */
+const sessionTokenField = z
+  .string()
+  .uuid()
+  .optional()
+  .describe(
+    "session_token from the login tool response. Always pass it on later tools — ChatGPT may not keep the MCP session.",
+  );
+
 const entrySchema = z.object({
   project_id: z.number().describe("Project id from list_my_projects"),
   module_id: z.number().describe("Module id from list_my_modules"),
@@ -35,10 +44,12 @@ const entrySchema = z.object({
     .describe("bill or nonbill; default bill when omitted"),
 });
 
-function ok(data) {
-  return {
+function ok(data, meta) {
+  const result = {
     content: [{ type: "text", text: JSON.stringify(data, null, 2) }],
   };
+  if (meta) result._meta = meta;
+  return result;
 }
 
 function fail(error) {
@@ -66,7 +77,7 @@ export function createTimesheetServer() {
     },
     {
       instructions:
-        "Call login first. Before put_timesheet or update_timesheet, show the user the date and entries and wait for their confirmation. ChatGPT will also ask permission on those write tools.",
+        "1) Call login with email/password. 2) Save session_token from the login result. 3) Pass session_token on EVERY later tool (list_my_projects, list_my_modules, put_timesheet, …) — ChatGPT often starts a new MCP session per tool batch. 4) Before put_timesheet/update_timesheet, show the user the date and entries and wait for confirmation.",
     },
   );
 
@@ -74,7 +85,7 @@ export function createTimesheetServer() {
     "login",
     {
       description:
-        "Log in as any Timesheet employee with their email and password. Call this first with Timesheet employee email/password before other tools.",
+        "Log in with Timesheet employee email/password. Returns session_token — you MUST pass that token to every later tool call.",
       inputSchema: {
         email: z.string().email().describe("Employee Timesheet email"),
         password: z.string().describe("Employee Timesheet password"),
@@ -82,10 +93,16 @@ export function createTimesheetServer() {
       annotations: WRITE,
       _meta: PUBLIC_META,
     },
-    async ({ email, password }) => {
+    async ({ email, password }, extra) => {
       try {
-        const user = await login({ email, password });
-        return ok({ success: true, message: "Logged in", user });
+        const user = await login({ email, password }, extra);
+        return ok(
+          { success: true, message: "Logged in", user },
+          {
+            session_token: user.session_token,
+            widgetSessionId: user.session_token,
+          },
+        );
       } catch (error) {
         return fail(error);
       }
@@ -95,14 +112,13 @@ export function createTimesheetServer() {
   server.registerTool(
     "logout",
     {
-      description:
-        "Clear the current Timesheet login so another user can log in on this MCP session.",
-      inputSchema: {},
+      description: "Clear the Timesheet login for this session_token.",
+      inputSchema: { session_token: sessionTokenField },
       annotations: WRITE,
       _meta: PUBLIC_META,
     },
-    async () => {
-      clearSession();
+    async ({ session_token }, extra) => {
+      clearSession({ session_token, extra });
       return ok({ success: true, message: "Logged out" });
     },
   );
@@ -110,15 +126,14 @@ export function createTimesheetServer() {
   server.registerTool(
     "whoami",
     {
-      description:
-        "Show the currently logged-in Timesheet user for this MCP session.",
-      inputSchema: {},
+      description: "Show the currently logged-in Timesheet user.",
+      inputSchema: { session_token: sessionTokenField },
       annotations: READ_ONLY,
       _meta: PUBLIC_META,
     },
-    async () => {
+    async ({ session_token }, extra) => {
       try {
-        const session = await ensureSession();
+        const session = await ensureSession({ session_token, extra });
         return ok({
           success: true,
           user: {
@@ -138,14 +153,14 @@ export function createTimesheetServer() {
     "list_my_projects",
     {
       description:
-        "List projects available to the logged-in user. Use project value as project_id when putting timesheet.",
-      inputSchema: {},
+        "List projects for the logged-in user. Pass session_token from login. Use project_id when putting timesheet.",
+      inputSchema: { session_token: sessionTokenField },
       annotations: READ_ONLY,
       _meta: PUBLIC_META,
     },
-    async () => {
+    async ({ session_token }, extra) => {
       try {
-        const session = await ensureSession();
+        const session = await ensureSession({ session_token, extra });
         const payload = await apiPost("/api/project/userProject", {
           id: session.user_id,
           userRoleID: session.userRoleID,
@@ -159,7 +174,12 @@ export function createTimesheetServer() {
           customModule: p.customModule,
           customer_name: p.customer_name,
         }));
-        return ok({ success: true, count: projects.length, projects });
+        return ok({
+          success: true,
+          session_token: session_token || undefined,
+          count: projects.length,
+          projects,
+        });
       } catch (error) {
         return fail(error);
       }
@@ -170,16 +190,17 @@ export function createTimesheetServer() {
     "list_my_modules",
     {
       description:
-        "List modules for a project available to the logged-in user. Use module value as module_id when putting timesheet.",
+        "List modules for a project. Pass session_token from login. Use module_id when putting timesheet.",
       inputSchema: {
+        session_token: sessionTokenField,
         project_id: z.number().describe("Project id from list_my_projects"),
       },
       annotations: READ_ONLY,
       _meta: PUBLIC_META,
     },
-    async ({ project_id }) => {
+    async ({ session_token, project_id }, extra) => {
       try {
-        const session = await ensureSession();
+        const session = await ensureSession({ session_token, extra });
         const payload = await apiPost("/api/module/userModule", {
           id: session.user_id,
           userRoleID: session.userRoleID,
@@ -211,9 +232,9 @@ export function createTimesheetServer() {
   server.registerTool(
     "get_my_timesheet",
     {
-      description:
-        "Get the logged-in user's timesheet rows for a month/year.",
+      description: "Get timesheet rows for a month/year. Pass session_token from login.",
       inputSchema: {
+        session_token: sessionTokenField,
         month: z
           .string()
           .describe('Month name as stored by the API, e.g. "November"'),
@@ -222,9 +243,9 @@ export function createTimesheetServer() {
       annotations: READ_ONLY,
       _meta: PUBLIC_META,
     },
-    async ({ month, year }) => {
+    async ({ session_token, month, year }, extra) => {
       try {
-        const session = await ensureSession();
+        const session = await ensureSession({ session_token, extra });
         const payload = await apiPost("/api/timesheet/get", {
           user_id: session.user_id,
           month,
@@ -244,8 +265,9 @@ export function createTimesheetServer() {
     "check_holiday",
     {
       description:
-        "Check whether a date is a weekend or public holiday. Useful before putting a working-day timesheet.",
+        "Check whether a date is a weekend or public holiday. Pass session_token from login.",
       inputSchema: {
+        session_token: sessionTokenField,
         date: z.string().describe("Date YYYY-MM-DD"),
         type: z
           .enum(["weekend", "publicHoliday"])
@@ -255,9 +277,9 @@ export function createTimesheetServer() {
       annotations: READ_ONLY,
       _meta: PUBLIC_META,
     },
-    async ({ date, type }) => {
+    async ({ session_token, date, type }, extra) => {
       try {
-        await ensureSession();
+        await ensureSession({ session_token, extra });
         const payload = await apiPost("/api/timesheet/checkHoliday", {
           date,
           type,
@@ -277,8 +299,9 @@ export function createTimesheetServer() {
     "put_timesheet",
     {
       description:
-        "Create (put) a timesheet for one day. WRITE action — ChatGPT asks the user for permission before this runs. Prefer list_my_projects + list_my_modules first. Fails if a timesheet already exists for that date (use update_timesheet).",
+        "Create (put) a timesheet for one day. WRITE — ChatGPT asks permission first. Pass session_token from login. Prefer list_my_projects + list_my_modules first.",
       inputSchema: {
+        session_token: sessionTokenField,
         date: z.string().describe("Work date YYYY-MM-DD"),
         entries: z
           .array(entrySchema)
@@ -292,9 +315,9 @@ export function createTimesheetServer() {
       annotations: WRITE,
       _meta: PUBLIC_META,
     },
-    async ({ date, entries, type }) => {
+    async ({ session_token, date, entries, type }, extra) => {
       try {
-        const session = await ensureSession();
+        const session = await ensureSession({ session_token, extra });
         const body = buildTimesheetPayload({
           user_id: session.user_id,
           userRoleID: session.userRoleID,
@@ -335,8 +358,9 @@ export function createTimesheetServer() {
     "update_timesheet",
     {
       description:
-        "Update an existing timesheet day. WRITE action — ChatGPT asks permission before this runs. Pass the timesheet id from get_my_timesheet plus the full entries for that day.",
+        "Update an existing timesheet day. WRITE — asks permission. Pass session_token from login plus timesheet id from get_my_timesheet.",
       inputSchema: {
+        session_token: sessionTokenField,
         id: z.number().describe("Existing timesheet row id"),
         date: z.string().describe("Work date YYYY-MM-DD"),
         entries: z.array(entrySchema).min(1).describe("Full replacement log rows"),
@@ -347,9 +371,9 @@ export function createTimesheetServer() {
       annotations: WRITE,
       _meta: PUBLIC_META,
     },
-    async ({ id, date, entries, type }) => {
+    async ({ session_token, id, date, entries, type }, extra) => {
       try {
-        const session = await ensureSession();
+        const session = await ensureSession({ session_token, extra });
         const body = buildTimesheetPayload({
           user_id: session.user_id,
           userRoleID: session.userRoleID,

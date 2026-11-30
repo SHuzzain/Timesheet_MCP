@@ -8,7 +8,10 @@ ChatGPT custom MCP plugin (public)
 5. Authentication: No authentication
 6. Check "I understand…" → Create as a plugin → Install
 7. New chat → @Timesheet → ask it to login with your employee email/password
-8. Then put timesheet / list projects as needed
+8. It returns a session_token — later tools must pass that token
+   (ChatGPT often resets MCP sessions between tool calls)
+9. Then list projects/modules and put timesheet (confirm when asked)
+10. Do not paste passwords in chat if you can avoid it; change password if you did
 
 If create fails:
 - Wait ~1 minute after Render cold start, retry

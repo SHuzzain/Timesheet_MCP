@@ -25,7 +25,9 @@ const src = fs.readFileSync(
   path.join(path.dirname(fileURLToPath(import.meta.url)), "createServer.js"),
   "utf8",
 );
-const found = [...src.matchAll(/server\.tool\(\s*"([^"]+)"/g)].map((m) => m[1]);
+const found = [
+  ...src.matchAll(/server\.(?:tool|registerTool)\(\s*"([^"]+)"/g),
+].map((m) => m[1]);
 const missing = expected.filter((t) => !found.includes(t));
 const extra = found.filter((t) => !expected.includes(t));
 
