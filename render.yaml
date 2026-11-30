@@ -1,10 +1,10 @@
 services:
   - type: web
     name: timesheet-mcp
-    runtime: node
+    runtime: docker
     plan: free
-    buildCommand: corepack enable && pnpm install --frozen-lockfile
-    startCommand: pnpm start:http
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
     healthCheckPath: /
     envVars:
       - key: TIMESHEET_API_URL
