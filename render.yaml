@@ -17,3 +17,5 @@ services:
         sync: false
       - key: MCP_API_KEY
         generateValue: true
+      - key: PUBLIC_BASE_URL
+        value: https://timesheet-mcp-app.onrender.com

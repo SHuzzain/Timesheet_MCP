@@ -1,0 +1,16 @@
+ChatGPT custom MCP plugin
+=========================
+
+1. chatgpt.com/plugins (web)
+2. Add → Add custom MCP server
+3. Name: Timesheet
+4. Server URL: https://timesheet-mcp-app.onrender.com/mcp
+5. Authentication: OAuth
+6. Create → Install
+7. In chat: @Timesheet
+8. Sign in with your Timesheet employee email/password when prompted
+
+Notes:
+- Application Admin accounts cannot put timesheet.
+- Free Render may cold-start (30–60s) after idle.
+- After sleep/restart, OAuth again.

@@ -1,22 +1,40 @@
 #!/usr/bin/env node
 /**
- * Timesheet MCP over Streamable HTTP — for Render / free hosting.
+ * Timesheet MCP over Streamable HTTP — Render / free hosting.
+ *
+ * Auth:
+ * - Cursor: Authorization: Bearer <MCP_API_KEY>
+ * - ChatGPT: OAuth (Timesheet email/password login page) → Bearer access token
+ *
  * Endpoint: POST|GET|DELETE /mcp
- * Auth: Authorization: Bearer <MCP_API_KEY>
  */
 import { randomUUID } from "node:crypto";
+import express from "express";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
+import {
+  getOAuthProtectedResourceMetadataUrl,
+  mcpAuthRouter,
+} from "@modelcontextprotocol/sdk/server/auth/router.js";
+import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
 import { createTimesheetServer } from "./createServer.js";
 import { config } from "./config.js";
 import {
+  bindUserSession,
   dropTimesheetSession,
   runWithMcpSessionId,
 } from "./session.js";
+import { TimesheetAuthProvider } from "./oauth/timesheetAuthProvider.js";
+import { renderLoginPage } from "./oauth/loginPage.js";
 
 const PORT = Number(process.env.PORT) || 8080;
 const MCP_API_KEY = process.env.MCP_API_KEY || "";
+const PUBLIC_BASE_URL = (
+  process.env.PUBLIC_BASE_URL ||
+  process.env.RENDER_EXTERNAL_URL ||
+  `http://localhost:${PORT}`
+).replace(/\/$/, "");
 
 const IDLE_MS = 30 * 60 * 1000;
 const MAX_SESSIONS = 200;
@@ -24,21 +42,9 @@ const MAX_SESSIONS = 200;
 /** @type {Map<string, { transport: StreamableHTTPServerTransport, open: number, lastActive: number }>} */
 const sessions = new Map();
 
-function requireBearer(req, res, next) {
-  if (!MCP_API_KEY) {
-    res.status(500).json({
-      error: "Server misconfigured: MCP_API_KEY is not set",
-    });
-    return;
-  }
-  const header = req.headers.authorization || "";
-  const match = /^Bearer\s+(.+)$/i.exec(header);
-  if (!match || match[1] !== MCP_API_KEY) {
-    res.status(401).json({ error: "Unauthorized" });
-    return;
-  }
-  next();
-}
+const issuerUrl = new URL(PUBLIC_BASE_URL);
+const mcpServerUrl = new URL("/mcp", PUBLIC_BASE_URL);
+const authProvider = new TimesheetAuthProvider({ publicBaseUrl: PUBLIC_BASE_URL });
 
 function trackResponse(session, res) {
   if (!res.socket || res.destroyed) return;
@@ -61,6 +67,18 @@ setInterval(() => {
 }, 60_000).unref();
 
 const app = createMcpExpressApp({ host: "0.0.0.0" });
+app.use(express.urlencoded({ extended: false }));
+
+app.use(
+  mcpAuthRouter({
+    provider: authProvider,
+    issuerUrl,
+    baseUrl: issuerUrl,
+    resourceServerUrl: mcpServerUrl,
+    scopesSupported: ["mcp:tools"],
+    resourceName: "Timesheet MCP",
+  }),
+);
 
 app.get("/", (_req, res) => {
   res.json({
@@ -69,8 +87,84 @@ app.get("/", (_req, res) => {
     transport: "streamable-http",
     mcp: "/mcp",
     api: config.apiUrl,
+    auth: {
+      oauth: true,
+      login: "/login",
+      bearerApiKey: Boolean(MCP_API_KEY),
+    },
   });
 });
+
+app.get("/login", (req, res) => {
+  const pending = String(req.query.pending || "");
+  if (!pending || !authProvider.getPending(pending)) {
+    res
+      .status(400)
+      .send(
+        renderLoginPage({
+          error: "Missing or expired login session. Start again from ChatGPT.",
+          pending: "",
+        }),
+      );
+    return;
+  }
+  res.type("html").send(renderLoginPage({ pending }));
+});
+
+app.post("/login", async (req, res) => {
+  const pending = String(req.body.pending || "");
+  const email = String(req.body.email || "");
+  const password = String(req.body.password || "");
+  try {
+    const redirectTo = await authProvider.completeLogin(pending, {
+      email,
+      password,
+    });
+    res.redirect(redirectTo);
+  } catch (error) {
+    res.status(401).type("html").send(
+      renderLoginPage({
+        pending,
+        error: error.message || "Login failed",
+      }),
+    );
+  }
+});
+
+/**
+ * Accept either shared MCP_API_KEY (Cursor) or OAuth access token (ChatGPT).
+ */
+async function requireMcpAuth(req, res, next) {
+  const header = req.headers.authorization || "";
+  const match = /^Bearer\s+(.+)$/i.exec(header);
+  const token = match?.[1];
+
+  if (token && MCP_API_KEY && token === MCP_API_KEY) {
+    req.auth = {
+      token,
+      clientId: "mcp-api-key",
+      scopes: ["mcp:tools"],
+      expiresAt: Math.floor(Date.now() / 1000) + 3600,
+      extra: { apiKey: true },
+    };
+    next();
+    return;
+  }
+
+  const oauthMiddleware = requireBearerAuth({
+    verifier: authProvider,
+    requiredScopes: [],
+    resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(mcpServerUrl),
+  });
+  return oauthMiddleware(req, res, next);
+}
+
+function attachTimesheetUser(req, mcpSessionId) {
+  const user = req.auth?.extra?.user;
+  if (user && mcpSessionId) {
+    bindUserSession(user, mcpSessionId);
+  }
+}
 
 async function handleMcp(req, res) {
   const sessionId = req.headers["mcp-session-id"];
@@ -80,6 +174,7 @@ async function handleMcp(req, res) {
 
     if (existing) {
       trackResponse(existing, res);
+      attachTimesheetUser(req, sessionId);
       await runWithMcpSessionId(sessionId, () =>
         existing.transport.handleRequest(req, res, req.body),
       );
@@ -96,14 +191,17 @@ async function handleMcp(req, res) {
         return;
       }
 
+      let createdSessionId = null;
       const transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: () => randomUUID(),
         onsessioninitialized: (id) => {
+          createdSessionId = id;
           sessions.set(id, {
             transport,
             open: 0,
             lastActive: Date.now(),
           });
+          attachTimesheetUser(req, id);
         },
       });
 
@@ -118,8 +216,7 @@ async function handleMcp(req, res) {
       const server = createTimesheetServer();
       await server.connect(transport);
 
-      // During initialize, session id may not exist yet; after init header is set.
-      await runWithMcpSessionId(transport.sessionId || "pending", () =>
+      await runWithMcpSessionId(createdSessionId || "pending", () =>
         transport.handleRequest(req, res, req.body),
       );
       return;
@@ -154,15 +251,15 @@ async function handleMcp(req, res) {
   }
 }
 
-app.post("/mcp", requireBearer, handleMcp);
-app.get("/mcp", requireBearer, handleMcp);
-app.delete("/mcp", requireBearer, handleMcp);
+app.post("/mcp", requireMcpAuth, handleMcp);
+app.get("/mcp", requireMcpAuth, handleMcp);
+app.delete("/mcp", requireMcpAuth, handleMcp);
 
 app.listen(PORT, "0.0.0.0", () => {
   console.error(
-    `timesheet-mcp http ready on :${PORT}/mcp (api=${config.apiUrl})`,
+    `timesheet-mcp http ready on ${PUBLIC_BASE_URL}/mcp (api=${config.apiUrl})`,
   );
   if (!MCP_API_KEY) {
-    console.error("WARNING: MCP_API_KEY is not set — requests will fail auth");
+    console.error("NOTE: MCP_API_KEY unset — Cursor Bearer key auth disabled; OAuth still works");
   }
 });

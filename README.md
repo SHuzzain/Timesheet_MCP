@@ -1,17 +1,25 @@
 # Timesheet MCP
 
-MCP server so **Claude**, **ChatGPT** (MCP clients), and **Cursor** can **put timesheet** entries into the Timesheet API.
+MCP server so **Claude**, **ChatGPT**, and **Cursor** can **put timesheet** entries into the Timesheet API.
 
 - **Local:** stdio (`pnpm start`)
 - **Hosted (free):** Streamable HTTP on [Render](https://render.com) (`pnpm start:http`)
 
-Built for **all employees**: shared server config has only API connection + gateway key. Each user logs in with **their own** email/password via the `login` tool.
+## Auth model
+
+| Client | How you authenticate |
+|--------|----------------------|
+| **ChatGPT plugin** | **OAuth** → Timesheet email/password on `/login` |
+| **Cursor (remote)** | `Authorization: Bearer <MCP_API_KEY>` + optional `login` tool |
+| **Cursor (local stdio)** | `login` tool with email/password |
+
+After ChatGPT OAuth, the employee is already bound — no separate `login` tool needed for put.
 
 ## Tools
 
 | Tool | Purpose |
 |------|---------|
-| `login` | Log in with that user's email/password (**required first**) |
+| `login` | Explicit Timesheet login (Cursor / API-key clients) |
 | `logout` | Clear session |
 | `whoami` | Current user |
 | `list_my_projects` | Resolve `project_id` |
@@ -20,6 +28,27 @@ Built for **all employees**: shared server config has only API connection + gate
 | `check_holiday` | Weekend / holiday |
 | **`put_timesheet`** | **Create a day's timesheet** |
 | `update_timesheet` | Update existing day |
+
+## Live host
+
+- Health: https://timesheet-mcp-app.onrender.com/
+- MCP: https://timesheet-mcp-app.onrender.com/mcp
+- Login (OAuth): https://timesheet-mcp-app.onrender.com/login
+
+## ChatGPT plugin setup
+
+1. Open [chatgpt.com/plugins](https://chatgpt.com/plugins) (web; plan must allow custom MCP).
+2. **Add** → **Add custom MCP server**.
+3. Name: `Timesheet`
+4. Server URL: `https://timesheet-mcp-app.onrender.com/mcp`
+5. Authentication: **OAuth**
+6. Accept warning → create → install plugin.
+7. In chat type `@` → select Timesheet → ask to put timesheet.
+8. Browser opens Timesheet login — use your **employee** email/password.
+
+## Cursor remote config
+
+See [examples/cursor-remote.json](examples/cursor-remote.json) (Bearer `MCP_API_KEY`).
 
 ## Local setup
 
@@ -32,63 +61,25 @@ pnpm verify
 pnpm start
 ```
 
-Shared `.env` (no personal logins):
+Env (shared; no personal passwords in env for OAuth):
 
 - `TIMESHEET_API_URL`
 - `TIMESHEET_BASIC_USER` / `TIMESHEET_BASIC_PASSWORD` (quote `#12345#` in `.env`)
 - `TIMESHEET_ENCRYPTION_KEY`
-- `MCP_API_KEY` (required for HTTP host)
+- `MCP_API_KEY` (Cursor Bearer)
+- `PUBLIC_BASE_URL` (OAuth issuer; on Render use `https://timesheet-mcp-app.onrender.com`)
 
-Wire local Cursor with [examples/cursor-mcp.json](examples/cursor-mcp.json).
+## Render deploy
 
-## Host on Render (free)
+Docker runtime (recommended). Env: [examples/render-env.txt](examples/render-env.txt) plus:
 
-1. Push this repo to GitHub (already: `SHuzzain/Timesheet_MCP`).
-2. [Render](https://dashboard.render.com) → **New → Web Service** → connect the repo.
-3. Settings:
-   - **Runtime:** Node
-   - **Build:** `corepack enable && pnpm install --frozen-lockfile`
-   - **Start:** `pnpm start:http`
-   - **Plan:** Free
-4. Environment variables (see [examples/render-env.txt](examples/render-env.txt)):
-
-   | Key | Example |
-   |-----|---------|
-   | `TIMESHEET_API_URL` | `https://timesheetuatapi.openwavecomp.net` |
-   | `TIMESHEET_BASIC_USER` | `timeSheet` |
-   | `TIMESHEET_BASIC_PASSWORD` | `#12345#` |
-   | `TIMESHEET_ENCRYPTION_KEY` | `timesheet123` |
-   | `MCP_API_KEY` | long random secret |
-
-5. Deploy. Health check: `GET https://YOUR-SERVICE.onrender.com/`  
-   MCP endpoint: `https://YOUR-SERVICE.onrender.com/mcp`
-
-### Cursor remote config
-
-Merge [examples/cursor-remote.json](examples/cursor-remote.json):
-
-```json
-{
-  "mcpServers": {
-    "timesheet": {
-      "url": "https://YOUR-SERVICE.onrender.com/mcp",
-      "headers": {
-        "Authorization": "Bearer YOUR_MCP_API_KEY"
-      }
-    }
-  }
-}
+```text
+PUBLIC_BASE_URL=https://timesheet-mcp-app.onrender.com
 ```
 
-### Free-tier notes
+Free tier sleeps when idle; OAuth tokens are in-memory and clear on restart — sign in again after wake.
 
-- Render **sleeps** when idle; first request after sleep can take 30–60s.
-- In-memory logins clear on sleep/restart — call `login` again.
-- Do **not** put personal Timesheet passwords in Render env.
-
-Optional Blueprint: [render.yaml](render.yaml).
-
-## Docker (optional)
+## Docker
 
 ```bash
 docker build -t timesheet-mcp .

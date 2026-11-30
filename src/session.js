@@ -30,10 +30,19 @@ export function clearSession() {
   timesheetByMcpSession.delete(sessionKey());
 }
 
+function toPublicUser(session) {
+  return {
+    user_id: session.user_id,
+    userRoleID: session.userRoleID,
+    email: session.email,
+    name: session.name,
+  };
+}
+
 /**
- * Login with the user's own email/password (any employee).
+ * Validate Timesheet credentials and return a session user object (does not bind to MCP session).
  */
-export async function login({ email, password } = {}) {
+export async function loginWithCredentials({ email, password } = {}) {
   if (!email || !password) {
     throw new Error(
       "email and password are required. Call the login tool with the user's Timesheet credentials.",
@@ -56,7 +65,7 @@ export async function login({ email, password } = {}) {
     );
   }
 
-  const session = {
+  return {
     user_id: user.id,
     userRoleID: user.userRoleID,
     email: user.email,
@@ -66,15 +75,22 @@ export async function login({ email, password } = {}) {
       user.email,
     raw: user,
   };
+}
 
+/** Bind a Timesheet user to the current (or given) MCP session key. */
+export function bindUserSession(user, mcpSessionId) {
+  const key = mcpSessionId || sessionKey();
+  timesheetByMcpSession.set(key, user);
+  return toPublicUser(user);
+}
+
+/**
+ * Login with the user's own email/password (any employee).
+ */
+export async function login({ email, password } = {}) {
+  const session = await loginWithCredentials({ email, password });
   timesheetByMcpSession.set(sessionKey(), session);
-
-  return {
-    user_id: session.user_id,
-    userRoleID: session.userRoleID,
-    email: session.email,
-    name: session.name,
-  };
+  return toPublicUser(session);
 }
 
 export async function ensureSession() {

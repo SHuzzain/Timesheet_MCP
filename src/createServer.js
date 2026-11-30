@@ -57,7 +57,7 @@ export function createTimesheetServer() {
 
   server.tool(
     "login",
-    "Log in as any Timesheet employee with their email and password. Required before put/update/list tools. Shared MCP — each user logs in with their own account.",
+    "Log in as any Timesheet employee with their email and password. Required for Cursor API-key auth. ChatGPT OAuth users are already signed in after the login page.",
     {
       email: z.string().email().describe("Employee Timesheet email"),
       password: z.string().describe("Employee Timesheet password"),
