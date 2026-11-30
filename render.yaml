@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: timesheet-mcp
+    runtime: node
+    plan: free
+    buildCommand: corepack enable && pnpm install --frozen-lockfile
+    startCommand: pnpm start:http
+    healthCheckPath: /
+    envVars:
+      - key: TIMESHEET_API_URL
+        sync: false
+      - key: TIMESHEET_BASIC_USER
+        sync: false
+      - key: TIMESHEET_BASIC_PASSWORD
+        sync: false
+      - key: TIMESHEET_ENCRYPTION_KEY
+        sync: false
+      - key: MCP_API_KEY
+        generateValue: true

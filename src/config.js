@@ -21,4 +21,5 @@ export const config = {
   basicUser: required("TIMESHEET_BASIC_USER", "timeSheet"),
   basicPassword: required("TIMESHEET_BASIC_PASSWORD", "#12345#"),
   encryptionKey: required("TIMESHEET_ENCRYPTION_KEY", "timesheet123"),
+  mcpApiKey: process.env.MCP_API_KEY || "",
 };

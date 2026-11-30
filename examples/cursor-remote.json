@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "timesheet": {
+      "url": "https://YOUR-SERVICE.onrender.com/mcp",
+      "headers": {
+        "Authorization": "Bearer YOUR_MCP_API_KEY"
+      }
+    }
+  }
+}

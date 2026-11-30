@@ -1,18 +1,37 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { apiPost } from "./apiClient.js";
 
-let session = null;
+const als = new AsyncLocalStorage();
+/** @type {Map<string, object>} */
+const timesheetByMcpSession = new Map();
+
+const STDIO_KEY = "stdio";
+
+function sessionKey() {
+  return als.getStore()?.mcpSessionId || STDIO_KEY;
+}
+
+/**
+ * Run fn with Timesheet login scoped to this MCP connection session id.
+ */
+export function runWithMcpSessionId(mcpSessionId, fn) {
+  return als.run({ mcpSessionId: mcpSessionId || STDIO_KEY }, fn);
+}
+
+export function dropTimesheetSession(mcpSessionId) {
+  if (mcpSessionId) timesheetByMcpSession.delete(mcpSessionId);
+}
 
 export function getSession() {
-  return session;
+  return timesheetByMcpSession.get(sessionKey()) || null;
 }
 
 export function clearSession() {
-  session = null;
+  timesheetByMcpSession.delete(sessionKey());
 }
 
 /**
  * Login with the user's own email/password (any employee).
- * No shared env credentials — each person logs in for their own timesheet.
  */
 export async function login({ email, password } = {}) {
   if (!email || !password) {
@@ -37,7 +56,7 @@ export async function login({ email, password } = {}) {
     );
   }
 
-  session = {
+  const session = {
     user_id: user.id,
     userRoleID: user.userRoleID,
     email: user.email,
@@ -48,6 +67,8 @@ export async function login({ email, password } = {}) {
     raw: user,
   };
 
+  timesheetByMcpSession.set(sessionKey(), session);
+
   return {
     user_id: session.user_id,
     userRoleID: session.userRoleID,
@@ -57,6 +78,7 @@ export async function login({ email, password } = {}) {
 }
 
 export async function ensureSession() {
+  const session = getSession();
   if (session?.user_id) return session;
   throw new Error(
     "Not logged in. Call login first with the user's Timesheet email and password.",

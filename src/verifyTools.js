@@ -22,7 +22,7 @@ const expected = [
 ];
 
 const src = fs.readFileSync(
-  path.join(path.dirname(fileURLToPath(import.meta.url)), "index.js"),
+  path.join(path.dirname(fileURLToPath(import.meta.url)), "createServer.js"),
   "utf8",
 );
 const found = [...src.matchAll(/server\.tool\(\s*"([^"]+)"/g)].map((m) => m[1]);
