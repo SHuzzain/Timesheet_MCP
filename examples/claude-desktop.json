@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "timesheet": {
+      "command": "node",
+      "args": ["D:/git-clone/time/Timesheet_MCP/src/index.js"],
+      "env": {
+        "TIMESHEET_API_URL": "https://timesheetuatapi.openwavecomp.net",
+        "TIMESHEET_BASIC_USER": "timeSheet",
+        "TIMESHEET_BASIC_PASSWORD": "#12345#",
+        "TIMESHEET_ENCRYPTION_KEY": "timesheet123"
+      }
+    }
+  }
+}

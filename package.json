@@ -1,0 +1,33 @@
+{
+  "name": "timesheet-mcp",
+  "version": "1.0.0",
+  "description": "MCP server so Claude, ChatGPT, Cursor, and other agents can put timesheet entries into the Timesheet API",
+  "type": "module",
+  "bin": {
+    "timesheet-mcp": "./src/index.js"
+  },
+  "main": "./src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "smoke": "node src/smoke.js",
+    "verify": "node src/verifyTools.js"
+  },
+  "packageManager": "pnpm@10.6.5",
+  "engines": {
+    "node": ">=18"
+  },
+
+  "keywords": [
+    "mcp",
+    "timesheet",
+    "model-context-protocol"
+  ],
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.20.2",
+    "crypto-js": "^4.2.0",
+    "dayjs": "^1.11.13",
+    "dotenv": "^16.4.5",
+    "zod": "^3.23.8"
+  }
+}

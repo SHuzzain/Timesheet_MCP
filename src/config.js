@@ -1,0 +1,24 @@
+import dotenv from "dotenv";
+import path from "path";
+import { fileURLToPath } from "url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+dotenv.config({ path: path.join(__dirname, "..", ".env") });
+
+function required(name, fallback) {
+  const value = process.env[name] ?? fallback;
+  if (value === undefined || value === "") {
+    throw new Error(`Missing required env: ${name}`);
+  }
+  return value;
+}
+
+export const config = {
+  apiUrl: required(
+    "TIMESHEET_API_URL",
+    "https://timesheetuatapi.openwavecomp.net",
+  ).replace(/\/$/, ""),
+  basicUser: required("TIMESHEET_BASIC_USER", "timeSheet"),
+  basicPassword: required("TIMESHEET_BASIC_PASSWORD", "#12345#"),
+  encryptionKey: required("TIMESHEET_ENCRYPTION_KEY", "timesheet123"),
+};
