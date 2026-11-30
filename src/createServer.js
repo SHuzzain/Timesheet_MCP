@@ -13,6 +13,10 @@ const PUBLIC_META = {
   securitySchemes: [{ type: "noauth" }],
 };
 
+const READ_ONLY = { readOnlyHint: true, destructiveHint: false };
+/** ChatGPT treats non-readOnly tools as write actions and asks permission first. */
+const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: true };
+
 const entrySchema = z.object({
   project_id: z.number().describe("Project id from list_my_projects"),
   module_id: z.number().describe("Module id from list_my_modules"),
@@ -55,10 +59,16 @@ function fail(error) {
  * Build a new McpServer with all Timesheet tools registered.
  */
 export function createTimesheetServer() {
-  const server = new McpServer({
-    name: "timesheet-mcp",
-    version: "1.0.0",
-  });
+  const server = new McpServer(
+    {
+      name: "timesheet-mcp",
+      version: "1.0.0",
+    },
+    {
+      instructions:
+        "Call login first. Before put_timesheet or update_timesheet, show the user the date and entries and wait for their confirmation. ChatGPT will also ask permission on those write tools.",
+    },
+  );
 
   server.registerTool(
     "login",
@@ -69,6 +79,7 @@ export function createTimesheetServer() {
         email: z.string().email().describe("Employee Timesheet email"),
         password: z.string().describe("Employee Timesheet password"),
       },
+      annotations: WRITE,
       _meta: PUBLIC_META,
     },
     async ({ email, password }) => {
@@ -87,6 +98,7 @@ export function createTimesheetServer() {
       description:
         "Clear the current Timesheet login so another user can log in on this MCP session.",
       inputSchema: {},
+      annotations: WRITE,
       _meta: PUBLIC_META,
     },
     async () => {
@@ -101,6 +113,7 @@ export function createTimesheetServer() {
       description:
         "Show the currently logged-in Timesheet user for this MCP session.",
       inputSchema: {},
+      annotations: READ_ONLY,
       _meta: PUBLIC_META,
     },
     async () => {
@@ -127,6 +140,7 @@ export function createTimesheetServer() {
       description:
         "List projects available to the logged-in user. Use project value as project_id when putting timesheet.",
       inputSchema: {},
+      annotations: READ_ONLY,
       _meta: PUBLIC_META,
     },
     async () => {
@@ -160,6 +174,7 @@ export function createTimesheetServer() {
       inputSchema: {
         project_id: z.number().describe("Project id from list_my_projects"),
       },
+      annotations: READ_ONLY,
       _meta: PUBLIC_META,
     },
     async ({ project_id }) => {
@@ -204,6 +219,7 @@ export function createTimesheetServer() {
           .describe('Month name as stored by the API, e.g. "November"'),
         year: z.number().describe("Year, e.g. 2026"),
       },
+      annotations: READ_ONLY,
       _meta: PUBLIC_META,
     },
     async ({ month, year }) => {
@@ -236,6 +252,7 @@ export function createTimesheetServer() {
           .default("weekend")
           .describe("Check as weekend or publicHoliday"),
       },
+      annotations: READ_ONLY,
       _meta: PUBLIC_META,
     },
     async ({ date, type }) => {
@@ -260,7 +277,7 @@ export function createTimesheetServer() {
     "put_timesheet",
     {
       description:
-        "Create (put) a timesheet for one day for the logged-in user. Prefer list_my_projects + list_my_modules first to resolve ids. Fails if a timesheet already exists for that date (use update_timesheet).",
+        "Create (put) a timesheet for one day. WRITE action — ChatGPT asks the user for permission before this runs. Prefer list_my_projects + list_my_modules first. Fails if a timesheet already exists for that date (use update_timesheet).",
       inputSchema: {
         date: z.string().describe("Work date YYYY-MM-DD"),
         entries: z
@@ -272,7 +289,7 @@ export function createTimesheetServer() {
           .default("working")
           .describe("Day type; usually working"),
       },
-      annotations: { readOnlyHint: false, destructiveHint: false },
+      annotations: WRITE,
       _meta: PUBLIC_META,
     },
     async ({ date, entries, type }) => {
@@ -318,7 +335,7 @@ export function createTimesheetServer() {
     "update_timesheet",
     {
       description:
-        "Update an existing timesheet day. Pass the timesheet id from get_my_timesheet plus the full entries for that day.",
+        "Update an existing timesheet day. WRITE action — ChatGPT asks permission before this runs. Pass the timesheet id from get_my_timesheet plus the full entries for that day.",
       inputSchema: {
         id: z.number().describe("Existing timesheet row id"),
         date: z.string().describe("Work date YYYY-MM-DD"),
@@ -327,7 +344,7 @@ export function createTimesheetServer() {
           .enum(["working", "semiWorking", "leave", "weekend", "publicHoliday"])
           .default("working"),
       },
-      annotations: { readOnlyHint: false, destructiveHint: false },
+      annotations: WRITE,
       _meta: PUBLIC_META,
     },
     async ({ id, date, entries, type }) => {
