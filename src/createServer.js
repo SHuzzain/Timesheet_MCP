@@ -38,12 +38,12 @@ const entrySchema = z.object({
   start_time: z
     .string()
     .describe(
-      "Start time India local. Accepts 24h or 12h: 10:05, 10:05 AM, 8:05 PM, 20:05",
+      "Start time India local. Flexible: 10, 10:05, 10am, 10:05 AM, 20:05",
     ),
   end_time: z
     .string()
     .describe(
-      "End time India local. Accepts 24h or 12h: 13:05, 1:05 PM, 8:05 PM, 20:05",
+      "End time India local. Flexible: 8, 8pm, 8:05 PM, 20:05. Chat slang like 10→8 means 8 PM.",
     ),
   project_name: z.string().optional(),
   module_name: z.string().optional(),

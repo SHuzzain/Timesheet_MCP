@@ -23,49 +23,70 @@ export function hoursBetween(start, end) {
   return hours > 0 ? Number(hours.toFixed(2)) : 0;
 }
 
+function paddedHm(h, m) {
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
 /**
- * Accept 24h ("20:05") or 12h ("8:05 PM", "08:05pm", "8.05 pm").
- * Returns padded 24h HH:mm for storage.
+ * Accept flexible chat times:
+ * - 24h: "20:05", "10:05", "10"
+ * - 12h: "8:05 PM", "8pm", "10am"
+ * Returns { h, m, padded, meridiem } where meridiem is "am"|"pm"|null.
  */
 export function parseHm(timeHm) {
-  const raw = String(timeHm).trim().replace(/\./g, ":").replace(/\s+/g, " ");
+  const raw = String(timeHm)
+    .trim()
+    .toLowerCase()
+    .replace(/\./g, ":")
+    .replace(/\s+/g, " ");
 
-  const ampm = /^(\d{1,2}):(\d{2})\s*(am|pm)$/i.exec(raw);
+  const ampm = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/i.exec(raw);
   if (ampm) {
     let h = Number(ampm[1]);
-    const m = Number(ampm[2]);
+    const m = Number(ampm[2] || "0");
     const mer = ampm[3].toLowerCase();
     if (h < 1 || h > 12 || m < 0 || m > 59) {
-      throw new Error(`Invalid time "${timeHm}". Examples: 10:05 AM, 8:05 PM.`);
+      throw new Error(`Invalid time "${timeHm}". Examples: 10am, 8:05 PM.`);
     }
     if (mer === "am") {
       if (h === 12) h = 0;
     } else if (h !== 12) {
       h += 12;
     }
-    return {
-      h,
-      m,
-      padded: `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`,
-    };
+    return { h, m, padded: paddedHm(h, m), meridiem: mer };
   }
 
-  const match = /^(\d{1,2}):(\d{2})$/.exec(raw);
+  const match = /^(\d{1,2})(?::(\d{2}))?$/.exec(raw);
   if (!match) {
     throw new Error(
-      `Invalid time "${timeHm}". Use 10:05, 20:05, or 8:05 PM.`,
+      `Invalid time "${timeHm}". Examples: 10, 10:05, 10am, 8pm, 20:05.`,
     );
   }
   const h = Number(match[1]);
-  const m = Number(match[2]);
+  const m = Number(match[2] || "0");
   if (h < 0 || h > 23 || m < 0 || m > 59) {
-    throw new Error(`Invalid time "${timeHm}". Use HH:mm or h:mm AM/PM.`);
+    throw new Error(`Invalid time "${timeHm}". Examples: 10, 10:05, 8pm.`);
   }
-  return {
-    h,
-    m,
-    padded: `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`,
-  };
+  return { h, m, padded: paddedHm(h, m), meridiem: null };
+}
+
+/**
+ * Workday slang: "10 to 8" → end 8 with no am/pm after a morning start means 8 PM.
+ */
+export function resolveEndAfterStart(start, end) {
+  const startMins = start.h * 60 + start.m;
+  const endMins = end.h * 60 + end.m;
+  if (
+    !end.meridiem &&
+    end.h >= 1 &&
+    end.h <= 11 &&
+    startMins >= endMins &&
+    (start.meridiem === "am" || (!start.meridiem && start.h < 12))
+  ) {
+    const h = end.h + 12;
+    return { h, m: end.m, padded: paddedHm(h, end.m), meridiem: "pm" };
+  }
+  return end;
 }
 
 /**
@@ -73,11 +94,15 @@ export function parseHm(timeHm) {
  * (Asia/Kolkata), matching what the browser UI stores.
  */
 export function combineDateAndTime(dateStr, timeHm, { nextDay = false } = {}) {
-  const { padded } = parseHm(timeHm);
+  const parsed = typeof timeHm === "object" ? timeHm : parseHm(timeHm);
   const datePart = dayjs(dateStr).format("YYYY-MM-DD");
-  let local = dayjs.tz(`${datePart} ${padded}:00`, "YYYY-MM-DD HH:mm:ss", TZ);
+  let local = dayjs.tz(
+    `${datePart} ${parsed.padded}:00`,
+    "YYYY-MM-DD HH:mm:ss",
+    TZ,
+  );
   if (!local.isValid()) {
-    throw new Error(`Invalid date/time "${dateStr} ${timeHm}"`);
+    throw new Error(`Invalid date/time "${dateStr} ${parsed.padded}"`);
   }
   if (nextDay) local = local.add(1, "day");
   return local.toISOString();
@@ -98,10 +123,12 @@ export function yearFromDate(dateStr) {
  */
 export function buildTimesheetData(dateStr, entries = []) {
   return entries.map((entry) => {
-    const startIso = combineDateAndTime(dateStr, entry.start_time);
-    let endIso = combineDateAndTime(dateStr, entry.end_time);
+    const start = parseHm(entry.start_time);
+    const end = resolveEndAfterStart(start, parseHm(entry.end_time));
+    const startIso = combineDateAndTime(dateStr, start);
+    let endIso = combineDateAndTime(dateStr, end);
     if (dayjs(endIso).valueOf() <= dayjs(startIso).valueOf()) {
-      endIso = combineDateAndTime(dateStr, entry.end_time, { nextDay: true });
+      endIso = combineDateAndTime(dateStr, end, { nextDay: true });
     }
     const individual_hours = hoursBetween(startIso, endIso);
     const consider_bill =
