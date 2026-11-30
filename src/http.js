@@ -3,7 +3,8 @@
  * Timesheet MCP over Streamable HTTP — public MCP (no gateway auth).
  *
  * ChatGPT / Cursor connect with "No authentication".
- * Timesheet employee identity is via the `login` tool (email/password).
+ * Timesheet identity: browser /login page (password never in chat), or
+ * optional email/password on the login tool for local Cursor.
  *
  * Endpoint: POST|GET|DELETE /mcp
  */
@@ -14,14 +15,16 @@ import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { createTimesheetServer } from "./createServer.js";
 import { config } from "./config.js";
-import { dropTimesheetSession, runWithMcpSessionId } from "./session.js";
+import {
+  completeBrowserLogin,
+  dropTimesheetSession,
+  getPendingLogin,
+  runWithMcpSessionId,
+} from "./session.js";
+import { renderLoginPage } from "./oauth/loginPage.js";
 
 const PORT = Number(process.env.PORT) || 8080;
-const PUBLIC_BASE_URL = (
-  process.env.PUBLIC_BASE_URL ||
-  process.env.RENDER_EXTERNAL_URL ||
-  `http://localhost:${PORT}`
-).replace(/\/$/, "");
+const PUBLIC_BASE_URL = config.publicBaseUrl;
 
 const IDLE_MS = 30 * 60 * 1000;
 const MAX_SESSIONS = 200;
@@ -76,9 +79,41 @@ app.get("/", (_req, res) => {
     api: config.apiUrl,
     auth: {
       mcp: "public",
-      timesheetLogin: "login tool (email/password)",
+      timesheetLogin: "browser /login (preferred) or login tool",
+      login: "/login",
     },
   });
+});
+
+app.get("/login", (req, res) => {
+  const pending = String(req.query.pending || "");
+  if (!pending || !getPendingLogin(pending)) {
+    res.status(400).type("html").send(
+      renderLoginPage({
+        error: "Missing or expired login link. Ask ChatGPT to call login again.",
+        pending: "",
+      }),
+    );
+    return;
+  }
+  res.type("html").send(renderLoginPage({ pending }));
+});
+
+app.post("/login", async (req, res) => {
+  const pending = String(req.body.pending || "");
+  const email = String(req.body.email || "");
+  const password = String(req.body.password || "");
+  try {
+    await completeBrowserLogin(pending, { email, password });
+    res.type("html").send(renderLoginPage({ success: true }));
+  } catch (error) {
+    res.status(401).type("html").send(
+      renderLoginPage({
+        pending,
+        error: error.message || "Login failed",
+      }),
+    );
+  }
 });
 
 async function handleMcp(req, res) {

@@ -4,13 +4,16 @@ import { apiPost } from "./apiClient.js";
 
 const als = new AsyncLocalStorage();
 
-/** @type {Map<string, { user: object, expiresAt: number }>} token -> session */
+/** @type {Map<string, { user: object|null, pending?: boolean, expiresAt: number }>} */
 const byToken = new Map();
-/** @type {Map<string, string>} alias (mcp:/oa:) -> session_token */
+/** @type {Map<string, string>} alias -> session_token */
 const aliases = new Map();
+/** @type {Map<string, { session_token: string, expiresAt: number }>} browser login pending id */
+const pendingLogins = new Map();
 
 const STDIO_KEY = "stdio";
 const TTL_MS = 8 * 60 * 60 * 1000;
+const PENDING_TTL_MS = 15 * 60 * 1000;
 
 function sessionKey() {
   return als.getStore()?.mcpSessionId || STDIO_KEY;
@@ -19,28 +22,23 @@ function sessionKey() {
 function pruneExpired() {
   const now = Date.now();
   for (const [token, row] of byToken.entries()) {
-    if (row.expiresAt < now) {
-      byToken.delete(token);
-    }
+    if (row.expiresAt < now) byToken.delete(token);
+  }
+  for (const [pending, row] of pendingLogins.entries()) {
+    if (row.expiresAt < now) pendingLogins.delete(pending);
   }
   for (const [alias, token] of aliases.entries()) {
     if (!byToken.has(token)) aliases.delete(alias);
   }
 }
 
-/**
- * Run fn with Timesheet login scoped to this MCP connection session id.
- */
 export function runWithMcpSessionId(mcpSessionId, fn) {
   return als.run({ mcpSessionId: mcpSessionId || STDIO_KEY }, fn);
 }
 
 export function dropTimesheetSession(mcpSessionId) {
   if (!mcpSessionId) return;
-  const token = aliases.get(`mcp:${mcpSessionId}`);
   aliases.delete(`mcp:${mcpSessionId}`);
-  // Do not delete byToken — ChatGPT may still pass session_token after MCP session dies.
-  void token;
 }
 
 function toPublicUser(user) {
@@ -52,16 +50,19 @@ function toPublicUser(user) {
   };
 }
 
-function getByToken(token) {
+function getRow(token) {
   if (!token) return null;
   pruneExpired();
   const row = byToken.get(token);
-  if (!row) return null;
-  if (row.expiresAt < Date.now()) {
-    byToken.delete(token);
+  if (!row || row.expiresAt < Date.now()) {
+    if (token) byToken.delete(token);
     return null;
   }
-  return row.user;
+  return row;
+}
+
+function getByToken(token) {
+  return getRow(token)?.user || null;
 }
 
 function bindAlias(alias, token) {
@@ -80,14 +81,19 @@ function aliasesFromExtra(extra) {
   return out;
 }
 
+function bindContextAliases(token, extra) {
+  bindAlias(`mcp:${sessionKey()}`, token);
+  for (const alias of aliasesFromExtra(extra)) {
+    bindAlias(alias, token);
+  }
+}
+
 /**
- * Validate Timesheet credentials and return a session user object (does not bind).
+ * Validate Timesheet credentials (does not bind).
  */
 export async function loginWithCredentials({ email, password } = {}) {
   if (!email || !password) {
-    throw new Error(
-      "email and password are required. Call the login tool with the user's Timesheet credentials.",
-    );
+    throw new Error("email and password are required.");
   }
 
   const payload = await apiPost("/api/users/login", {
@@ -118,50 +124,103 @@ export async function loginWithCredentials({ email, password } = {}) {
   };
 }
 
-/** Bind a Timesheet user to the current (or given) MCP session key. */
+/**
+ * Start a browser login (password never goes through ChatGPT).
+ * Returns login_url + session_token to reuse after the user signs in.
+ */
+export function startBrowserLogin(publicBaseUrl, extra) {
+  pruneExpired();
+  const session_token = randomUUID();
+  const pending = randomUUID();
+  const expiresAt = Date.now() + TTL_MS;
+
+  byToken.set(session_token, { user: null, pending: true, expiresAt });
+  pendingLogins.set(pending, {
+    session_token,
+    expiresAt: Date.now() + PENDING_TTL_MS,
+  });
+  bindContextAliases(session_token, extra);
+
+  const base = String(publicBaseUrl || "").replace(/\/$/, "");
+  const login_url = `${base}/login?pending=${encodeURIComponent(pending)}`;
+
+  return {
+    session_token,
+    login_url,
+    expires_in_minutes: Math.floor(PENDING_TTL_MS / 60000),
+    note: "Open login_url in a browser, sign in with Timesheet email/password there. Do NOT type the password in chat. Then pass session_token to later tools.",
+  };
+}
+
+export function getPendingLogin(pendingId) {
+  pruneExpired();
+  return pendingLogins.get(pendingId) || null;
+}
+
+/**
+ * Complete browser form login and bind the user to the pending session_token.
+ */
+export async function completeBrowserLogin(pendingId, { email, password }) {
+  pruneExpired();
+  const pending = pendingLogins.get(pendingId);
+  if (!pending) {
+    throw new Error("Login link expired. Call the login tool again for a new link.");
+  }
+
+  const user = await loginWithCredentials({ email, password });
+  byToken.set(pending.session_token, {
+    user,
+    pending: false,
+    expiresAt: Date.now() + TTL_MS,
+  });
+  pendingLogins.delete(pendingId);
+
+  return {
+    session_token: pending.session_token,
+    user: toPublicUser(user),
+  };
+}
+
+/** Bind a Timesheet user (OAuth/legacy helpers). */
 export function bindUserSession(user, mcpSessionId) {
   const token = randomUUID();
   byToken.set(token, { user, expiresAt: Date.now() + TTL_MS });
   const key = mcpSessionId || sessionKey();
-  if (key && key !== STDIO_KEY) bindAlias(`mcp:${key}`, token);
+  bindAlias(`mcp:${key}`, token);
   return { ...toPublicUser(user), session_token: token };
 }
 
 /**
- * Login with the user's email/password. Returns session_token for later tools.
- * ChatGPT often starts a new MCP session per tool batch — pass session_token every time.
+ * Direct credential login (Cursor/stdio only). Prefer startBrowserLogin for ChatGPT.
  */
 export async function login({ email, password } = {}, extra) {
   pruneExpired();
   const user = await loginWithCredentials({ email, password });
   const token = randomUUID();
   byToken.set(token, { user, expiresAt: Date.now() + TTL_MS });
-
-  const mcp = sessionKey();
-  bindAlias(`mcp:${mcp}`, token);
-  for (const alias of aliasesFromExtra(extra)) {
-    bindAlias(alias, token);
-  }
+  bindContextAliases(token, extra);
 
   return {
     ...toPublicUser(user),
     session_token: token,
-    note: "Pass session_token to every later tool call (list_my_projects, put_timesheet, …).",
+    note: "Pass session_token to every later tool call.",
   };
 }
 
 export function clearSession({ session_token, extra } = {}) {
-  const resolved =
-    session_token ||
-    (() => {
-      for (const alias of aliasesFromExtra(extra)) {
-        const t = aliases.get(alias);
-        if (t) return t;
+  let resolved = session_token || null;
+  if (!resolved) {
+    for (const alias of aliasesFromExtra(extra)) {
+      const t = aliases.get(alias);
+      if (t) {
+        resolved = t;
+        break;
       }
-      const mcp = sessionKey();
-      if (mcp && mcp !== STDIO_KEY) return aliases.get(`mcp:${mcp}`);
-      return null;
-    })();
+    }
+  }
+  if (!resolved) {
+    resolved = aliases.get(`mcp:${sessionKey()}`) || null;
+  }
 
   if (resolved) {
     byToken.delete(resolved);
@@ -171,48 +230,50 @@ export function clearSession({ session_token, extra } = {}) {
   }
 }
 
+function resolveToken({ session_token, extra } = {}) {
+  if (session_token) return session_token;
+  for (const alias of aliasesFromExtra(extra)) {
+    const t = aliases.get(alias);
+    if (t) return t;
+  }
+  return aliases.get(`mcp:${sessionKey()}`) || null;
+}
+
 /**
- * Resolve logged-in user from session_token, OpenAI chat meta, or MCP session.
+ * Resolve logged-in user. Throws with login guidance if pending or missing.
  */
 export async function ensureSession({ session_token, extra } = {}) {
   pruneExpired();
 
-  let user = getByToken(session_token);
-  if (user) {
+  const token = resolveToken({ session_token, extra });
+  const row = getRow(token);
+
+  if (row?.user) {
     for (const alias of aliasesFromExtra(extra)) {
-      bindAlias(alias, session_token);
+      bindAlias(alias, token);
     }
-    return user;
+    return row.user;
   }
 
+  if (row?.pending) {
+    throw new Error(
+      "Browser login not finished yet. Open the login_url from the login tool, sign in there (do not type the password in chat), then retry with the same session_token.",
+    );
+  }
+
+  // Try other aliases even without explicit token
   for (const alias of aliasesFromExtra(extra)) {
-    const token = aliases.get(alias);
-    user = getByToken(token);
+    const user = getByToken(aliases.get(alias));
     if (user) return user;
   }
-
-  const mcp = sessionKey();
-  if (mcp && mcp !== STDIO_KEY) {
-    user = getByToken(aliases.get(`mcp:${mcp}`));
-    if (user) return user;
-  }
-
-  // Last resort: single stdio/local session
-  if (mcp === STDIO_KEY) {
-    user = getByToken(aliases.get(`mcp:${STDIO_KEY}`));
-    if (user) return user;
-    // legacy: token stored under raw key via old map shape — ignore
-  }
+  const mcpUser = getByToken(aliases.get(`mcp:${sessionKey()}`));
+  if (mcpUser) return mcpUser;
 
   throw new Error(
-    "Not logged in (session was lost — ChatGPT often resets MCP sessions). Call login again, then pass the returned session_token to list_my_projects / put_timesheet / etc.",
+    "Not logged in. Call the login tool (no password in chat) — open the returned login_url in a browser, then pass session_token to later tools.",
   );
 }
 
 export function getSession() {
-  const mcp = sessionKey();
-  if (mcp && mcp !== STDIO_KEY) {
-    return getByToken(aliases.get(`mcp:${mcp}`));
-  }
-  return null;
+  return getByToken(aliases.get(`mcp:${sessionKey()}`));
 }

@@ -22,4 +22,9 @@ export const config = {
   basicPassword: required("TIMESHEET_BASIC_PASSWORD", "#12345#"),
   encryptionKey: required("TIMESHEET_ENCRYPTION_KEY", "timesheet123"),
   mcpApiKey: process.env.MCP_API_KEY || "",
+  publicBaseUrl: (
+    process.env.PUBLIC_BASE_URL ||
+    process.env.RENDER_EXTERNAL_URL ||
+    "http://localhost:8080"
+  ).replace(/\/$/, ""),
 };

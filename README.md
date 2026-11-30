@@ -11,8 +11,8 @@ The hosted MCP endpoint is **public** (no OAuth / API key on `/mcp`).
 
 | Client | How you authenticate |
 |--------|----------------------|
-| **ChatGPT plugin** | **No authentication** → call `login` with Timesheet email/password |
-| **Cursor (remote)** | Connect to `/mcp` → call `login` |
+| **ChatGPT plugin** | **No authentication** → call `login` (no args) → open **`login_url`** in browser (password never in chat) |
+| **Cursor (remote)** | Connect to `/mcp` → browser `login` or email/password on the tool |
 | **Cursor (local stdio)** | `login` tool with email/password |
 
 ## Tools
@@ -42,7 +42,7 @@ The hosted MCP endpoint is **public** (no OAuth / API key on `/mcp`).
 4. Server URL: `https://timesheet-mcp-app.onrender.com/mcp`
 5. Authentication: **No authentication**
 6. Accept warning → create → install plugin.
-7. In chat type `@` → Timesheet → ask it to **login** with your employee email/password, then put timesheet.
+7. In chat type `@` → Timesheet → ask it to **login** → open the **login_url** in a browser and sign in there (do not paste the password in chat) → then list projects / put timesheet.
 
 ## Cursor remote config
 

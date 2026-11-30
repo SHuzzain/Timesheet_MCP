@@ -1,10 +1,12 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { apiPost } from "./apiClient.js";
+import { config } from "./config.js";
 import {
   clearSession,
   ensureSession,
   login,
+  startBrowserLogin,
 } from "./session.js";
 import { buildTimesheetPayload } from "./timesheetHelpers.js";
 
@@ -77,7 +79,7 @@ export function createTimesheetServer() {
     },
     {
       instructions:
-        "1) Call login with email/password. 2) Save session_token from the login result. 3) Pass session_token on EVERY later tool (list_my_projects, list_my_modules, put_timesheet, …) — ChatGPT often starts a new MCP session per tool batch. 4) Before put_timesheet/update_timesheet, show the user the date and entries and wait for confirmation.",
+        "NEVER ask the user to type a Timesheet password in chat. Call login with no arguments; show them login_url to open in a browser; after they sign in there, pass session_token to every later tool (list_my_projects, put_timesheet, …). Before put/update, confirm the date and entries with the user.",
     },
   );
 
@@ -85,22 +87,49 @@ export function createTimesheetServer() {
     "login",
     {
       description:
-        "Log in with Timesheet employee email/password. Returns session_token — you MUST pass that token to every later tool call.",
+        "Start Timesheet sign-in. Prefer calling with NO email/password: returns a login_url for the user to open in a browser (password never enters chat). Returns session_token to pass to later tools. Optional email+password is only for trusted local/Cursor clients.",
       inputSchema: {
-        email: z.string().email().describe("Employee Timesheet email"),
-        password: z.string().describe("Employee Timesheet password"),
+        email: z
+          .string()
+          .email()
+          .optional()
+          .describe("Only for local/Cursor — never ask ChatGPT users for this in chat"),
+        password: z
+          .string()
+          .optional()
+          .describe("Only for local/Cursor — never ask ChatGPT users for this in chat"),
       },
       annotations: WRITE,
       _meta: PUBLIC_META,
     },
     async ({ email, password }, extra) => {
       try {
-        const user = await login({ email, password }, extra);
+        if (email && password) {
+          const user = await login({ email, password }, extra);
+          return ok(
+            { success: true, message: "Logged in", user },
+            {
+              session_token: user.session_token,
+              widgetSessionId: user.session_token,
+            },
+          );
+        }
+
+        const browser = startBrowserLogin(config.publicBaseUrl, extra);
         return ok(
-          { success: true, message: "Logged in", user },
           {
-            session_token: user.session_token,
-            widgetSessionId: user.session_token,
+            success: true,
+            message:
+              "Open login_url in your browser and sign in there. Do not type the password in this chat.",
+            login_url: browser.login_url,
+            session_token: browser.session_token,
+            expires_in_minutes: browser.expires_in_minutes,
+            note: browser.note,
+          },
+          {
+            session_token: browser.session_token,
+            widgetSessionId: browser.session_token,
+            login_url: browser.login_url,
           },
         );
       } catch (error) {

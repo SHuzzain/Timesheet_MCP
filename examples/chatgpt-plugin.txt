@@ -1,24 +1,18 @@
-ChatGPT custom MCP plugin (public)
-==================================
+ChatGPT custom MCP plugin (public + browser login)
+==================================================
 
-1. chatgpt.com/plugins (web — not desktop Settings → Plugins)
-2. Add → Add custom MCP server
-3. Name: Timesheet
-4. Server URL: https://timesheet-mcp-app.onrender.com/mcp
-5. Authentication: No authentication
-6. Check "I understand…" → Create as a plugin → Install
-7. New chat → @Timesheet → ask it to login with your employee email/password
-8. It returns a session_token — later tools must pass that token
-   (ChatGPT often resets MCP sessions between tool calls)
-9. Then list projects/modules and put timesheet (confirm when asked)
-10. Do not paste passwords in chat if you can avoid it; change password if you did
+1. chatgpt.com/plugins → Add custom MCP server
+2. URL: https://timesheet-mcp-app.onrender.com/mcp
+3. Authentication: No authentication
+4. Create → Install
 
-If create fails:
-- Wait ~1 minute after Render cold start, retry
-- URL must be exactly https://timesheet-mcp-app.onrender.com/mcp
-- Authentication must be No authentication (not OAuth)
+Secure sign-in (do NOT paste password in chat):
+5. New chat → @Timesheet → ask it to login
+6. Open the login_url it returns in your browser
+7. Enter Timesheet email/password on that page only
+8. Return to ChatGPT; it keeps session_token for list/put tools
+9. Confirm when ChatGPT asks before put_timesheet
 
-Notes:
-- Application Admin accounts cannot put timesheet.
-- Free Render may cold-start (30–60s) after idle — retry once.
-- Each chat session should call login before other tools.
+If login_url expired: ask it to call login again.
+
+Never type your Timesheet password into the ChatGPT message box.
