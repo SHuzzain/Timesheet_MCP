@@ -37,10 +37,14 @@ const entrySchema = z.object({
   task: z.string().describe("What you worked on"),
   start_time: z
     .string()
-    .describe("Start time HH:mm 24h India time, e.g. 10:05 (not 10:05 AM text)"),
+    .describe(
+      "Start time India local. Accepts 24h or 12h: 10:05, 10:05 AM, 8:05 PM, 20:05",
+    ),
   end_time: z
     .string()
-    .describe("End time HH:mm 24h India time, e.g. 13:05 or 20:05"),
+    .describe(
+      "End time India local. Accepts 24h or 12h: 13:05, 1:05 PM, 8:05 PM, 20:05",
+    ),
   project_name: z.string().optional(),
   module_name: z.string().optional(),
   billable: z

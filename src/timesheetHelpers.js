@@ -23,18 +23,49 @@ export function hoursBetween(start, end) {
   return hours > 0 ? Number(hours.toFixed(2)) : 0;
 }
 
-function parseHm(timeHm) {
-  const raw = String(timeHm).trim();
+/**
+ * Accept 24h ("20:05") or 12h ("8:05 PM", "08:05pm", "8.05 pm").
+ * Returns padded 24h HH:mm for storage.
+ */
+export function parseHm(timeHm) {
+  const raw = String(timeHm).trim().replace(/\./g, ":").replace(/\s+/g, " ");
+
+  const ampm = /^(\d{1,2}):(\d{2})\s*(am|pm)$/i.exec(raw);
+  if (ampm) {
+    let h = Number(ampm[1]);
+    const m = Number(ampm[2]);
+    const mer = ampm[3].toLowerCase();
+    if (h < 1 || h > 12 || m < 0 || m > 59) {
+      throw new Error(`Invalid time "${timeHm}". Examples: 10:05 AM, 8:05 PM.`);
+    }
+    if (mer === "am") {
+      if (h === 12) h = 0;
+    } else if (h !== 12) {
+      h += 12;
+    }
+    return {
+      h,
+      m,
+      padded: `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`,
+    };
+  }
+
   const match = /^(\d{1,2}):(\d{2})$/.exec(raw);
   if (!match) {
-    throw new Error(`Invalid time "${timeHm}". Use HH:mm (24h), e.g. 10:05 or 20:05.`);
+    throw new Error(
+      `Invalid time "${timeHm}". Use 10:05, 20:05, or 8:05 PM.`,
+    );
   }
   const h = Number(match[1]);
   const m = Number(match[2]);
   if (h < 0 || h > 23 || m < 0 || m > 59) {
-    throw new Error(`Invalid time "${timeHm}". Use HH:mm (24h).`);
+    throw new Error(`Invalid time "${timeHm}". Use HH:mm or h:mm AM/PM.`);
   }
-  return { h, m, padded: `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}` };
+  return {
+    h,
+    m,
+    padded: `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`,
+  };
 }
 
 /**
