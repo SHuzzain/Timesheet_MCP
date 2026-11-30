@@ -69,6 +69,22 @@ setInterval(() => {
 const app = createMcpExpressApp({ host: "0.0.0.0" });
 app.use(express.urlencoded({ extended: false }));
 
+// ChatGPT (browser + connectors) needs CORS on /mcp as well as OAuth routes.
+app.use((req, res, next) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader(
+    "Access-Control-Allow-Headers",
+    "Authorization, Content-Type, Accept, mcp-session-id, MCP-Protocol-Version",
+  );
+  res.setHeader("Access-Control-Allow-Methods", "GET,POST,DELETE,OPTIONS");
+  res.setHeader("Access-Control-Expose-Headers", "mcp-session-id, WWW-Authenticate");
+  if (req.method === "OPTIONS") {
+    res.status(204).end();
+    return;
+  }
+  next();
+});
+
 app.use(
   mcpAuthRouter({
     provider: authProvider,
@@ -77,6 +93,10 @@ app.use(
     resourceServerUrl: mcpServerUrl,
     scopesSupported: ["mcp:tools"],
     resourceName: "Timesheet MCP",
+    clientRegistrationOptions: {
+      // ChatGPT retries during setup; default 20/hour is too easy to trip.
+      rateLimit: { windowMs: 60 * 60 * 1000, max: 200 },
+    },
   }),
 );
 
@@ -149,9 +169,14 @@ function mcpMethodsFromBody(body) {
   return body.method ? [body.method] : [];
 }
 
-/** ChatGPT mixed auth: discover tools without token; protect tools/call. */
+/**
+ * ChatGPT mixed auth: initialize/tools/list without token; protect tools/call.
+ * Also allow unauthenticated GET probes — a 401 here is reported as
+ * "The MCP server denied access" when Authentication is mixed.
+ */
 function isPublicDiscoveryRequest(req) {
-  if (req.method === "GET" || req.method === "DELETE") return false;
+  if (req.method === "DELETE") return false;
+  if (req.method === "GET") return true;
   const methods = mcpMethodsFromBody(req.body);
   if (!methods.length) {
     return isInitializeRequest(req.body);

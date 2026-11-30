@@ -17,6 +17,21 @@ export class TimesheetAuthProvider {
     this.tokens = new Map(); // accessToken -> tokenData + user
     this.refreshTokens = new Map(); // refresh -> accessToken
 
+    // Static public client for ChatGPT "User-Defined OAuth Client" fallback.
+    this.clients.set("chatgpt-timesheet", {
+      client_id: "chatgpt-timesheet",
+      client_name: "ChatGPT",
+      redirect_uris: [
+        "https://chatgpt.com/connector_platform_oauth_redirect",
+        "https://chatgpt.com/connector/oauth/callback",
+        "https://chat.openai.com/connector_platform_oauth_redirect",
+      ],
+      token_endpoint_auth_method: "none",
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      client_id_issued_at: Math.floor(Date.now() / 1000),
+    });
+
     this.clientsStore = {
       getClient: async (clientId) => this.clients.get(clientId),
       registerClient: async (clientMetadata) => {
@@ -33,8 +48,24 @@ export class TimesheetAuthProvider {
   }
 
   async authorize(client, params, res) {
-    if (!client.redirect_uris?.includes(params.redirectUri)) {
+    const allowed =
+      client.redirect_uris?.includes(params.redirectUri) ||
+      // ChatGPT uses per-connection callback IDs when issuer identification is off.
+      /^https:\/\/(chatgpt\.com|chat\.openai\.com)\/connector\/oauth\/[A-Za-z0-9_-]+$/.test(
+        params.redirectUri || "",
+      );
+    if (!allowed) {
       throw new InvalidRequestError("Unregistered redirect_uri");
+    }
+    if (
+      params.redirectUri &&
+      !client.redirect_uris?.includes(params.redirectUri)
+    ) {
+      client.redirect_uris = [
+        ...(client.redirect_uris || []),
+        params.redirectUri,
+      ];
+      this.clients.set(client.client_id, client);
     }
     const pendingId = randomUUID();
     this.pending.set(pendingId, { client, params });

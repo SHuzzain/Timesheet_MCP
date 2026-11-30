@@ -8,6 +8,19 @@ import {
 } from "./session.js";
 import { buildTimesheetPayload } from "./timesheetHelpers.js";
 
+/** ChatGPT mixed/OAuth: tools require OAuth; initialize/list stay public. */
+const OAUTH_META = {
+  securitySchemes: [{ type: "oauth2", scopes: ["mcp:tools"] }],
+};
+
+/** Optional password login for Cursor API-key sessions. */
+const LOGIN_META = {
+  securitySchemes: [
+    { type: "noauth" },
+    { type: "oauth2", scopes: ["mcp:tools"] },
+  ],
+};
+
 const entrySchema = z.object({
   project_id: z.number().describe("Project id from list_my_projects"),
   module_id: z.number().describe("Module id from list_my_modules"),
@@ -55,12 +68,16 @@ export function createTimesheetServer() {
     version: "1.0.0",
   });
 
-  server.tool(
+  server.registerTool(
     "login",
-    "Log in as any Timesheet employee with their email and password. Required for Cursor API-key auth. ChatGPT OAuth users are already signed in after the login page.",
     {
-      email: z.string().email().describe("Employee Timesheet email"),
-      password: z.string().describe("Employee Timesheet password"),
+      description:
+        "Log in as any Timesheet employee with their email and password. Required for Cursor API-key auth. ChatGPT OAuth users are already signed in after the login page.",
+      inputSchema: {
+        email: z.string().email().describe("Employee Timesheet email"),
+        password: z.string().describe("Employee Timesheet password"),
+      },
+      _meta: LOGIN_META,
     },
     async ({ email, password }) => {
       try {
@@ -72,20 +89,28 @@ export function createTimesheetServer() {
     },
   );
 
-  server.tool(
+  server.registerTool(
     "logout",
-    "Clear the current Timesheet login so another user can log in on this MCP session.",
-    {},
+    {
+      description:
+        "Clear the current Timesheet login so another user can log in on this MCP session.",
+      inputSchema: {},
+      _meta: OAUTH_META,
+    },
     async () => {
       clearSession();
       return ok({ success: true, message: "Logged out" });
     },
   );
 
-  server.tool(
+  server.registerTool(
     "whoami",
-    "Show the currently logged-in Timesheet user for this MCP session.",
-    {},
+    {
+      description:
+        "Show the currently logged-in Timesheet user for this MCP session.",
+      inputSchema: {},
+      _meta: OAUTH_META,
+    },
     async () => {
       try {
         const session = await ensureSession();
@@ -104,10 +129,14 @@ export function createTimesheetServer() {
     },
   );
 
-  server.tool(
+  server.registerTool(
     "list_my_projects",
-    "List projects available to the logged-in user. Use project value as project_id when putting timesheet.",
-    {},
+    {
+      description:
+        "List projects available to the logged-in user. Use project value as project_id when putting timesheet.",
+      inputSchema: {},
+      _meta: OAUTH_META,
+    },
     async () => {
       try {
         const session = await ensureSession();
@@ -131,11 +160,15 @@ export function createTimesheetServer() {
     },
   );
 
-  server.tool(
+  server.registerTool(
     "list_my_modules",
-    "List modules for a project available to the logged-in user. Use module value as module_id when putting timesheet.",
     {
-      project_id: z.number().describe("Project id from list_my_projects"),
+      description:
+        "List modules for a project available to the logged-in user. Use module value as module_id when putting timesheet.",
+      inputSchema: {
+        project_id: z.number().describe("Project id from list_my_projects"),
+      },
+      _meta: OAUTH_META,
     },
     async ({ project_id }) => {
       try {
@@ -168,14 +201,18 @@ export function createTimesheetServer() {
     },
   );
 
-  server.tool(
+  server.registerTool(
     "get_my_timesheet",
-    "Get the logged-in user's timesheet rows for a month/year.",
     {
-      month: z
-        .string()
-        .describe('Month name as stored by the API, e.g. "November"'),
-      year: z.number().describe("Year, e.g. 2026"),
+      description:
+        "Get the logged-in user's timesheet rows for a month/year.",
+      inputSchema: {
+        month: z
+          .string()
+          .describe('Month name as stored by the API, e.g. "November"'),
+        year: z.number().describe("Year, e.g. 2026"),
+      },
+      _meta: OAUTH_META,
     },
     async ({ month, year }) => {
       try {
@@ -195,15 +232,19 @@ export function createTimesheetServer() {
     },
   );
 
-  server.tool(
+  server.registerTool(
     "check_holiday",
-    "Check whether a date is a weekend or public holiday. Useful before putting a working-day timesheet.",
     {
-      date: z.string().describe("Date YYYY-MM-DD"),
-      type: z
-        .enum(["weekend", "publicHoliday"])
-        .default("weekend")
-        .describe("Check as weekend or publicHoliday"),
+      description:
+        "Check whether a date is a weekend or public holiday. Useful before putting a working-day timesheet.",
+      inputSchema: {
+        date: z.string().describe("Date YYYY-MM-DD"),
+        type: z
+          .enum(["weekend", "publicHoliday"])
+          .default("weekend")
+          .describe("Check as weekend or publicHoliday"),
+      },
+      _meta: OAUTH_META,
     },
     async ({ date, type }) => {
       try {
@@ -223,19 +264,24 @@ export function createTimesheetServer() {
     },
   );
 
-  server.tool(
+  server.registerTool(
     "put_timesheet",
-    "Create (put) a timesheet for one day for the logged-in user. Prefer list_my_projects + list_my_modules first to resolve ids. Fails if a timesheet already exists for that date (use update_timesheet).",
     {
-      date: z.string().describe("Work date YYYY-MM-DD"),
-      entries: z
-        .array(entrySchema)
-        .min(1)
-        .describe("One or more work log rows for the day"),
-      type: z
-        .enum(["working", "semiWorking", "leave", "weekend", "publicHoliday"])
-        .default("working")
-        .describe("Day type; usually working"),
+      description:
+        "Create (put) a timesheet for one day for the logged-in user. Prefer list_my_projects + list_my_modules first to resolve ids. Fails if a timesheet already exists for that date (use update_timesheet).",
+      inputSchema: {
+        date: z.string().describe("Work date YYYY-MM-DD"),
+        entries: z
+          .array(entrySchema)
+          .min(1)
+          .describe("One or more work log rows for the day"),
+        type: z
+          .enum(["working", "semiWorking", "leave", "weekend", "publicHoliday"])
+          .default("working")
+          .describe("Day type; usually working"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+      _meta: OAUTH_META,
     },
     async ({ date, entries, type }) => {
       try {
@@ -276,16 +322,21 @@ export function createTimesheetServer() {
     },
   );
 
-  server.tool(
+  server.registerTool(
     "update_timesheet",
-    "Update an existing timesheet day. Pass the timesheet id from get_my_timesheet plus the full entries for that day.",
     {
-      id: z.number().describe("Existing timesheet row id"),
-      date: z.string().describe("Work date YYYY-MM-DD"),
-      entries: z.array(entrySchema).min(1).describe("Full replacement log rows"),
-      type: z
-        .enum(["working", "semiWorking", "leave", "weekend", "publicHoliday"])
-        .default("working"),
+      description:
+        "Update an existing timesheet day. Pass the timesheet id from get_my_timesheet plus the full entries for that day.",
+      inputSchema: {
+        id: z.number().describe("Existing timesheet row id"),
+        date: z.string().describe("Work date YYYY-MM-DD"),
+        entries: z.array(entrySchema).min(1).describe("Full replacement log rows"),
+        type: z
+          .enum(["working", "semiWorking", "leave", "weekend", "publicHoliday"])
+          .default("working"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+      _meta: OAUTH_META,
     },
     async ({ id, date, entries, type }) => {
       try {
