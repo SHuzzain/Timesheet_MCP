@@ -1,4 +1,14 @@
 import dayjs from "dayjs";
+import utc from "dayjs/plugin/utc.js";
+import timezone from "dayjs/plugin/timezone.js";
+import customParseFormat from "dayjs/plugin/customParseFormat.js";
+
+dayjs.extend(utc);
+dayjs.extend(timezone);
+dayjs.extend(customParseFormat);
+
+/** Timesheet UI users are in India; Render runs UTC — always build wall-clock times in this zone. */
+const TZ = process.env.TIMESHEET_TZ || "Asia/Kolkata";
 
 const ONE_BY_SIXTY = 1 / 60;
 
@@ -13,39 +23,58 @@ export function hoursBetween(start, end) {
   return hours > 0 ? Number(hours.toFixed(2)) : 0;
 }
 
-/**
- * Combine YYYY-MM-DD + HH:mm into an ISO datetime on that calendar day.
- */
-export function combineDateAndTime(dateStr, timeHm) {
-  const [h, m] = String(timeHm).split(":").map((n) => Number(n));
-  if (Number.isNaN(h) || Number.isNaN(m)) {
+function parseHm(timeHm) {
+  const raw = String(timeHm).trim();
+  const match = /^(\d{1,2}):(\d{2})$/.exec(raw);
+  if (!match) {
+    throw new Error(`Invalid time "${timeHm}". Use HH:mm (24h), e.g. 10:05 or 20:05.`);
+  }
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (h < 0 || h > 23 || m < 0 || m > 59) {
     throw new Error(`Invalid time "${timeHm}". Use HH:mm (24h).`);
   }
-  return dayjs(dateStr)
-    .hour(h)
-    .minute(m)
-    .second(0)
-    .millisecond(0)
-    .toISOString();
+  return { h, m, padded: `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}` };
+}
+
+/**
+ * Combine YYYY-MM-DD + HH:mm into an ISO datetime in Timesheet local timezone
+ * (Asia/Kolkata), matching what the browser UI stores.
+ */
+export function combineDateAndTime(dateStr, timeHm, { nextDay = false } = {}) {
+  const { padded } = parseHm(timeHm);
+  const datePart = dayjs(dateStr).format("YYYY-MM-DD");
+  let local = dayjs.tz(`${datePart} ${padded}:00`, "YYYY-MM-DD HH:mm:ss", TZ);
+  if (!local.isValid()) {
+    throw new Error(`Invalid date/time "${dateStr} ${timeHm}"`);
+  }
+  if (nextDay) local = local.add(1, "day");
+  return local.toISOString();
 }
 
 export function monthNameFromDate(dateStr) {
-  return dayjs(dateStr).format("MMMM");
+  return dayjs.tz(dayjs(dateStr).format("YYYY-MM-DD"), TZ).format("MMMM");
 }
 
 export function yearFromDate(dateStr) {
-  return dayjs(dateStr).year();
+  return dayjs.tz(dayjs(dateStr).format("YYYY-MM-DD"), TZ).year();
 }
 
 /**
  * Build timesheet_data rows the API expects from agent-friendly entries.
+ * Times are wall-clock in TIMESHEET_TZ (default Asia/Kolkata).
+ * If end_time is earlier than start_time, end is treated as next calendar day.
  */
 export function buildTimesheetData(dateStr, entries = []) {
   return entries.map((entry) => {
     const startIso = combineDateAndTime(dateStr, entry.start_time);
-    const endIso = combineDateAndTime(dateStr, entry.end_time);
+    let endIso = combineDateAndTime(dateStr, entry.end_time);
+    if (dayjs(endIso).valueOf() <= dayjs(startIso).valueOf()) {
+      endIso = combineDateAndTime(dateStr, entry.end_time, { nextDay: true });
+    }
     const individual_hours = hoursBetween(startIso, endIso);
-    const consider_bill = entry.consider_bill || (entry.billable === false ? "nonbill" : "bill");
+    const consider_bill =
+      entry.consider_bill || (entry.billable === false ? "nonbill" : "bill");
 
     return {
       project_id: entry.project_id,
@@ -93,7 +122,9 @@ export function sumTotalHours(timesheetData) {
     timesheetData
       .reduce(
         (sum, row) =>
-          sum + (Number(row.individual_hours) || hoursBetween(row?.time_spent?.[0], row?.time_spent?.[1])),
+          sum +
+          (Number(row.individual_hours) ||
+            hoursBetween(row?.time_spent?.[0], row?.time_spent?.[1])),
         0,
       )
       .toFixed(2),

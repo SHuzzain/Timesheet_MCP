@@ -35,8 +35,12 @@ const entrySchema = z.object({
   project_id: z.number().describe("Project id from list_my_projects"),
   module_id: z.number().describe("Module id from list_my_modules"),
   task: z.string().describe("What you worked on"),
-  start_time: z.string().describe("Start time HH:mm (24h), e.g. 09:30"),
-  end_time: z.string().describe("End time HH:mm (24h), e.g. 12:00"),
+  start_time: z
+    .string()
+    .describe("Start time HH:mm 24h India time, e.g. 10:05 (not 10:05 AM text)"),
+  end_time: z
+    .string()
+    .describe("End time HH:mm 24h India time, e.g. 13:05 or 20:05"),
   project_name: z.string().optional(),
   module_name: z.string().optional(),
   billable: z
