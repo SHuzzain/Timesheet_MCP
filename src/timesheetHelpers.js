@@ -132,3 +132,14 @@ export function buildTimesheetPayload({
   if (id != null) body.id = id;
   return body;
 }
+
+/**
+ * Find an existing timesheet row id for a calendar date in a /get result list.
+ */
+export function findTimesheetForDate(rows, dateStr) {
+  const target = dayjs(dateStr).format("YYYY-MM-DD");
+  const list = Array.isArray(rows) ? rows : [];
+  return (
+    list.find((row) => dayjs(row.date).format("YYYY-MM-DD") === target) || null
+  );
+}

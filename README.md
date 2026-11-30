@@ -26,8 +26,8 @@ The hosted MCP endpoint is **public** (no OAuth / API key on `/mcp`).
 | `list_my_modules` | Resolve `module_id` |
 | `get_my_timesheet` | Read month/year |
 | `check_holiday` | Weekend / holiday |
-| **`put_timesheet`** | **Create a day's timesheet** |
-| `update_timesheet` | Update existing day |
+| **`put_timesheet`** | **Create or update a day's timesheet** |
+| `update_timesheet` | Update by timesheet id (optional; put_timesheet upserts) |
 
 ## Live host
 

@@ -8,7 +8,10 @@ import {
   login,
   startBrowserLogin,
 } from "./session.js";
-import { buildTimesheetPayload } from "./timesheetHelpers.js";
+import {
+  buildTimesheetPayload,
+  findTimesheetForDate,
+} from "./timesheetHelpers.js";
 
 /** Public MCP: no gateway auth; Timesheet identity is via the login tool. */
 const PUBLIC_META = {
@@ -328,7 +331,7 @@ export function createTimesheetServer() {
     "put_timesheet",
     {
       description:
-        "Create (put) a timesheet for one day. WRITE — ChatGPT asks permission first. Pass session_token from login. Prefer list_my_projects + list_my_modules first.",
+        "Create or update a timesheet for one day (upsert). If a row already exists for that date it is updated; otherwise created. WRITE — ChatGPT asks permission first. Pass session_token from login. Prefer list_my_projects + list_my_modules first.",
       inputSchema: {
         session_token: sessionTokenField,
         date: z.string().describe("Work date YYYY-MM-DD"),
@@ -354,15 +357,82 @@ export function createTimesheetServer() {
           entries,
           type,
         });
-        const payload = await apiPost("/api/timesheet/create", body);
-        if (!payload?.success) {
-          throw Object.assign(new Error(payload?.message || "Create failed"), {
-            payload,
-          });
+
+        const existingPayload = await apiPost("/api/timesheet/get", {
+          user_id: session.user_id,
+          month: body.month,
+          year: body.year,
+        });
+        const existing = findTimesheetForDate(
+          existingPayload?.result,
+          body.date,
+        );
+
+        if (existing?.isLocked) {
+          throw new Error(
+            "Timesheet is locked for this date. Please contact HR.",
+          );
         }
+
+        let action = "created";
+        let payload;
+        if (existing?.id) {
+          action = "updated";
+          body.id = existing.id;
+          payload = await apiPost("/api/timesheet/edit", body);
+          if (!payload?.success) {
+            throw Object.assign(
+              new Error(payload?.message || "Update failed"),
+              { payload },
+            );
+          }
+        } else {
+          payload = await apiPost("/api/timesheet/create", body);
+          if (!payload?.success) {
+            // Race: created between get and create — retry as update
+            const msg = String(payload?.message || "");
+            if (/already exist/i.test(msg)) {
+              const again = await apiPost("/api/timesheet/get", {
+                user_id: session.user_id,
+                month: body.month,
+                year: body.year,
+              });
+              const row = findTimesheetForDate(again?.result, body.date);
+              if (!row?.id) {
+                throw Object.assign(new Error(msg || "Create failed"), {
+                  payload,
+                });
+              }
+              if (row.isLocked) {
+                throw new Error(
+                  "Timesheet is locked for this date. Please contact HR.",
+                );
+              }
+              action = "updated";
+              body.id = row.id;
+              payload = await apiPost("/api/timesheet/edit", body);
+              if (!payload?.success) {
+                throw Object.assign(
+                  new Error(payload?.message || "Update failed"),
+                  { payload },
+                );
+              }
+            } else {
+              throw Object.assign(
+                new Error(payload?.message || "Create failed"),
+                { payload },
+              );
+            }
+          }
+        }
+
         return ok({
           success: true,
-          message: payload.message || "Timesheet created",
+          action,
+          message:
+            payload.message ||
+            (action === "updated" ? "Timesheet updated" : "Timesheet created"),
+          timesheet_id: body.id || payload.result?.id,
           request: {
             date: body.date,
             month: body.month,
