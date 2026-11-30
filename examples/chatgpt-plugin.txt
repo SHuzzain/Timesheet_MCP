@@ -5,10 +5,15 @@ ChatGPT custom MCP plugin
 2. Add → Add custom MCP server
 3. Name: Timesheet
 4. Server URL: https://timesheet-mcp-app.onrender.com/mcp
-5. Authentication: OAuth
+5. Authentication: "OAuth or no authentication" (or OAuth)
 6. Create → Install
 7. In chat: @Timesheet
-8. Sign in with your Timesheet employee email/password when prompted
+8. When putting timesheet, sign in with Timesheet employee email/password
+
+If you see "MCP server denied access":
+- Wait for a fresh deploy (discovery must be public; tool calls use OAuth)
+- Prefer Authentication = OAuth or no authentication
+- Confirm URL is exactly https://timesheet-mcp-app.onrender.com/mcp
 
 Notes:
 - Application Admin accounts cannot put timesheet.

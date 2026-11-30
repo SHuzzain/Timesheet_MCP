@@ -131,8 +131,40 @@ app.post("/login", async (req, res) => {
   }
 });
 
+const PUBLIC_MCP_METHODS = new Set([
+  "initialize",
+  "ping",
+  "tools/list",
+  "resources/list",
+  "prompts/list",
+  "notifications/initialized",
+  "notifications/cancelled",
+]);
+
+function mcpMethodsFromBody(body) {
+  if (!body) return [];
+  if (Array.isArray(body)) {
+    return body.map((item) => item?.method).filter(Boolean);
+  }
+  return body.method ? [body.method] : [];
+}
+
+/** ChatGPT mixed auth: discover tools without token; protect tools/call. */
+function isPublicDiscoveryRequest(req) {
+  if (req.method === "GET" || req.method === "DELETE") return false;
+  const methods = mcpMethodsFromBody(req.body);
+  if (!methods.length) {
+    return isInitializeRequest(req.body);
+  }
+  return methods.every(
+    (method) =>
+      PUBLIC_MCP_METHODS.has(method) || String(method).startsWith("notifications/"),
+  );
+}
+
 /**
  * Accept either shared MCP_API_KEY (Cursor) or OAuth access token (ChatGPT).
+ * Allow unauthenticated initialize/tools/list for ChatGPT plugin discovery.
  */
 async function requireMcpAuth(req, res, next) {
   const header = req.headers.authorization || "";
@@ -147,6 +179,12 @@ async function requireMcpAuth(req, res, next) {
       expiresAt: Math.floor(Date.now() / 1000) + 3600,
       extra: { apiKey: true },
     };
+    next();
+    return;
+  }
+
+  if (!token && isPublicDiscoveryRequest(req)) {
+    req.auth = null;
     next();
     return;
   }
