@@ -1,25 +1,21 @@
-ChatGPT custom MCP plugin
-=========================
+ChatGPT custom MCP plugin (public)
+==================================
 
-1. chatgpt.com/plugins (web — not the desktop Settings → Plugins path)
+1. chatgpt.com/plugins (web — not desktop Settings → Plugins)
 2. Add → Add custom MCP server
 3. Name: Timesheet
 4. Server URL: https://timesheet-mcp-app.onrender.com/mcp
-5. Authentication: OAuth
-   (Do NOT use "OAuth or no authentication" — that often shows
-   "The MCP server denied access" for OAuth-backed servers.)
-6. Leave Advanced OAuth settings on automatic / DCR unless ChatGPT asks
-7. Check "I understand…" → Create as a plugin
-8. When ChatGPT asks to Connect, open the Timesheet login page and sign in
-   with your employee email/password
-9. Install the plugin, start a new chat, @Timesheet
+5. Authentication: No authentication
+6. Check "I understand…" → Create as a plugin → Install
+7. New chat → @Timesheet → ask it to login with your employee email/password
+8. Then put timesheet / list projects as needed
 
-If you still see "MCP server denied access":
-- Confirm Authentication is exactly OAuth (not mixed / no auth)
-- Wait ~1 minute after a Render deploy/cold start, then retry Create
+If create fails:
+- Wait ~1 minute after Render cold start, retry
 - URL must be exactly https://timesheet-mcp-app.onrender.com/mcp
+- Authentication must be No authentication (not OAuth)
 
 Notes:
 - Application Admin accounts cannot put timesheet.
-- Free Render may cold-start (30–60s) after idle.
-- After sleep/restart, Connect / OAuth again (in-memory tokens).
+- Free Render may cold-start (30–60s) after idle — retry once.
+- Each chat session should call login before other tools.

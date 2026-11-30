@@ -7,19 +7,19 @@ MCP server so **Claude**, **ChatGPT**, and **Cursor** can **put timesheet** entr
 
 ## Auth model
 
+The hosted MCP endpoint is **public** (no OAuth / API key on `/mcp`).
+
 | Client | How you authenticate |
 |--------|----------------------|
-| **ChatGPT plugin** | **OAuth** → Timesheet email/password on `/login` |
-| **Cursor (remote)** | `Authorization: Bearer <MCP_API_KEY>` + optional `login` tool |
+| **ChatGPT plugin** | **No authentication** → call `login` with Timesheet email/password |
+| **Cursor (remote)** | Connect to `/mcp` → call `login` |
 | **Cursor (local stdio)** | `login` tool with email/password |
-
-After ChatGPT OAuth, the employee is already bound — no separate `login` tool needed for put.
 
 ## Tools
 
 | Tool | Purpose |
 |------|---------|
-| `login` | Explicit Timesheet login (Cursor / API-key clients) |
+| `login` | Timesheet email/password (call first) |
 | `logout` | Clear session |
 | `whoami` | Current user |
 | `list_my_projects` | Resolve `project_id` |
@@ -33,7 +33,6 @@ After ChatGPT OAuth, the employee is already bound — no separate `login` tool 
 
 - Health: https://timesheet-mcp-app.onrender.com/
 - MCP: https://timesheet-mcp-app.onrender.com/mcp
-- Login (OAuth): https://timesheet-mcp-app.onrender.com/login
 
 ## ChatGPT plugin setup
 
@@ -41,14 +40,13 @@ After ChatGPT OAuth, the employee is already bound — no separate `login` tool 
 2. **Add** → **Add custom MCP server**.
 3. Name: `Timesheet`
 4. Server URL: `https://timesheet-mcp-app.onrender.com/mcp`
-5. Authentication: **OAuth**
+5. Authentication: **No authentication**
 6. Accept warning → create → install plugin.
-7. In chat type `@` → select Timesheet → ask to put timesheet.
-8. Browser opens Timesheet login — use your **employee** email/password.
+7. In chat type `@` → Timesheet → ask it to **login** with your employee email/password, then put timesheet.
 
 ## Cursor remote config
 
-See [examples/cursor-remote.json](examples/cursor-remote.json) (Bearer `MCP_API_KEY`).
+See [examples/cursor-remote.json](examples/cursor-remote.json).
 
 ## Local setup
 
@@ -61,23 +59,18 @@ pnpm verify
 pnpm start
 ```
 
-Env (shared; no personal passwords in env for OAuth):
+Env (shared gateway secrets for the Timesheet API — not personal logins):
 
 - `TIMESHEET_API_URL`
 - `TIMESHEET_BASIC_USER` / `TIMESHEET_BASIC_PASSWORD` (quote `#12345#` in `.env`)
 - `TIMESHEET_ENCRYPTION_KEY`
-- `MCP_API_KEY` (Cursor Bearer)
-- `PUBLIC_BASE_URL` (OAuth issuer; on Render use `https://timesheet-mcp-app.onrender.com`)
+- `PUBLIC_BASE_URL` (optional; on Render `RENDER_EXTERNAL_URL` is fine)
 
 ## Render deploy
 
-Docker runtime (recommended). Env: [examples/render-env.txt](examples/render-env.txt) plus:
+Docker runtime (recommended). Env: [examples/render-env.txt](examples/render-env.txt).
 
-```text
-PUBLIC_BASE_URL=https://timesheet-mcp-app.onrender.com
-```
-
-Free tier sleeps when idle; OAuth tokens are in-memory and clear on restart — sign in again after wake.
+Free tier sleeps when idle; after wake, call `login` again in the chat.
 
 ## Docker
 

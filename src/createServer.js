@@ -8,17 +8,9 @@ import {
 } from "./session.js";
 import { buildTimesheetPayload } from "./timesheetHelpers.js";
 
-/** ChatGPT mixed/OAuth: tools require OAuth; initialize/list stay public. */
-const OAUTH_META = {
-  securitySchemes: [{ type: "oauth2", scopes: ["mcp:tools"] }],
-};
-
-/** Optional password login for Cursor API-key sessions. */
-const LOGIN_META = {
-  securitySchemes: [
-    { type: "noauth" },
-    { type: "oauth2", scopes: ["mcp:tools"] },
-  ],
+/** Public MCP: no gateway auth; Timesheet identity is via the login tool. */
+const PUBLIC_META = {
+  securitySchemes: [{ type: "noauth" }],
 };
 
 const entrySchema = z.object({
@@ -72,12 +64,12 @@ export function createTimesheetServer() {
     "login",
     {
       description:
-        "Log in as any Timesheet employee with their email and password. Required for Cursor API-key auth. ChatGPT OAuth users are already signed in after the login page.",
+        "Log in as any Timesheet employee with their email and password. Call this first with Timesheet employee email/password before other tools.",
       inputSchema: {
         email: z.string().email().describe("Employee Timesheet email"),
         password: z.string().describe("Employee Timesheet password"),
       },
-      _meta: LOGIN_META,
+      _meta: PUBLIC_META,
     },
     async ({ email, password }) => {
       try {
@@ -95,7 +87,7 @@ export function createTimesheetServer() {
       description:
         "Clear the current Timesheet login so another user can log in on this MCP session.",
       inputSchema: {},
-      _meta: OAUTH_META,
+      _meta: PUBLIC_META,
     },
     async () => {
       clearSession();
@@ -109,7 +101,7 @@ export function createTimesheetServer() {
       description:
         "Show the currently logged-in Timesheet user for this MCP session.",
       inputSchema: {},
-      _meta: OAUTH_META,
+      _meta: PUBLIC_META,
     },
     async () => {
       try {
@@ -135,7 +127,7 @@ export function createTimesheetServer() {
       description:
         "List projects available to the logged-in user. Use project value as project_id when putting timesheet.",
       inputSchema: {},
-      _meta: OAUTH_META,
+      _meta: PUBLIC_META,
     },
     async () => {
       try {
@@ -168,7 +160,7 @@ export function createTimesheetServer() {
       inputSchema: {
         project_id: z.number().describe("Project id from list_my_projects"),
       },
-      _meta: OAUTH_META,
+      _meta: PUBLIC_META,
     },
     async ({ project_id }) => {
       try {
@@ -212,7 +204,7 @@ export function createTimesheetServer() {
           .describe('Month name as stored by the API, e.g. "November"'),
         year: z.number().describe("Year, e.g. 2026"),
       },
-      _meta: OAUTH_META,
+      _meta: PUBLIC_META,
     },
     async ({ month, year }) => {
       try {
@@ -244,7 +236,7 @@ export function createTimesheetServer() {
           .default("weekend")
           .describe("Check as weekend or publicHoliday"),
       },
-      _meta: OAUTH_META,
+      _meta: PUBLIC_META,
     },
     async ({ date, type }) => {
       try {
@@ -281,7 +273,7 @@ export function createTimesheetServer() {
           .describe("Day type; usually working"),
       },
       annotations: { readOnlyHint: false, destructiveHint: false },
-      _meta: OAUTH_META,
+      _meta: PUBLIC_META,
     },
     async ({ date, entries, type }) => {
       try {
@@ -336,7 +328,7 @@ export function createTimesheetServer() {
           .default("working"),
       },
       annotations: { readOnlyHint: false, destructiveHint: false },
-      _meta: OAUTH_META,
+      _meta: PUBLIC_META,
     },
     async ({ id, date, entries, type }) => {
       try {

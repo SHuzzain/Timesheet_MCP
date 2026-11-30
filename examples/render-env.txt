@@ -2,5 +2,4 @@ TIMESHEET_API_URL=https://timesheetuatapi.openwavecomp.net
 TIMESHEET_BASIC_USER=timeSheet
 TIMESHEET_BASIC_PASSWORD=#12345#
 TIMESHEET_ENCRYPTION_KEY=timesheet123
-MCP_API_KEY=generate-a-long-random-secret
 PUBLIC_BASE_URL=https://timesheet-mcp-app.onrender.com
