@@ -147,8 +147,14 @@ export function startBrowserLogin(publicBaseUrl, extra) {
   return {
     session_token,
     login_url,
+    /** Minutes until the browser login_url expires — NOT the logged-in session. */
+    login_url_expires_in_minutes: Math.floor(PENDING_TTL_MS / 60000),
+    /** Hours the session_token stays valid after successful browser sign-in. */
+    session_expires_in_hours: Math.floor(TTL_MS / (60 * 60 * 1000)),
+    /** @deprecated Same as login_url_expires_in_minutes (link only, not session). */
     expires_in_minutes: Math.floor(PENDING_TTL_MS / 60000),
-    note: "Open login_url in a browser, sign in with Timesheet email/password there. Do NOT type the password in chat. Then pass session_token to later tools.",
+    note:
+      "Open login_url in a browser within login_url_expires_in_minutes. Do NOT type the password in chat. After sign-in, session_token lasts session_expires_in_hours — always pass it on later tools. Do not tell the user the session expires in 15 minutes.",
   };
 }
 
@@ -270,7 +276,7 @@ export async function ensureSession({ session_token, extra } = {}) {
   if (mcpUser) return mcpUser;
 
   throw new Error(
-    "Not logged in. Call the login tool (no password in chat) — open the returned login_url in a browser, then pass session_token to later tools.",
+    "Not logged in or session was lost (pass the same session_token from login; logged-in sessions last ~8 hours, but a free-host restart can wipe in-memory sessions). Call login (no password in chat), open login_url, then retry with the new session_token. Do not claim sessions expire in 15 minutes — that is only the login link.",
   );
 }
 

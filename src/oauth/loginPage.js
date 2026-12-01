@@ -55,7 +55,7 @@ export function renderLoginPage({
           <ul class="ticks">
             <li>Browser-only credentials</li>
             <li>Session stays with the MCP</li>
-            <li>India wall-clock times</li>
+            <li>Tasks match your slang</li>
           </ul>
         </aside>
         <div class="panel">
