@@ -25,6 +25,7 @@ The hosted MCP endpoint is **public** (no OAuth / API key on `/mcp`).
 | `list_my_projects` | Resolve `project_id` |
 | `list_my_modules` | Resolve `module_id` |
 | `get_my_timesheet` | Read month/year |
+| `get_my_task_style` | Recent task lines + slang/style for drafting |
 | `check_holiday` | Weekend / holiday |
 | **`put_timesheet`** | **Create or update a day's timesheet** |
 | `update_timesheet` | Update by timesheet id (optional; put_timesheet upserts) |

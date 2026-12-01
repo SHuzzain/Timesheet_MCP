@@ -232,3 +232,85 @@ export function findTimesheetForDate(rows, dateStr) {
     list.find((row) => dayjs(row.date).format("YYYY-MM-DD") === target) || null
   );
 }
+
+/**
+ * Pull recent task strings from timesheet rows (newest first), skip breaks/leave noise.
+ */
+export function extractRecentTasks(rows, { limit = 40 } = {}) {
+  const list = Array.isArray(rows) ? [...rows] : [];
+  list.sort(
+    (a, b) => dayjs(b.date).valueOf() - dayjs(a.date).valueOf(),
+  );
+
+  const tasks = [];
+  const seen = new Set();
+
+  for (const row of list) {
+    const date = dayjs(row.date).format("YYYY-MM-DD");
+    const entries = Array.isArray(row.timesheet_data) ? row.timesheet_data : [];
+    for (const entry of entries) {
+      const task = String(entry?.task || "").trim();
+      if (!task) continue;
+      const lower = task.toLowerCase();
+      if (
+        lower === "break" ||
+        lower === "lunch break" ||
+        lower === "lunch" ||
+        lower.includes("leave")
+      ) {
+        continue;
+      }
+      const key = lower;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      tasks.push({
+        date,
+        project_name: entry.project_name || null,
+        module_name: entry.module_name || null,
+        task,
+      });
+      if (tasks.length >= limit) return tasks;
+    }
+  }
+  return tasks;
+}
+
+/**
+ * Lightweight style notes from sample task lines (for the agent, not the user).
+ */
+export function summarizeTaskStyle(samples) {
+  const lines = (samples || []).map((s) => s.task).filter(Boolean);
+  if (!lines.length) {
+    return {
+      has_samples: false,
+      guidance:
+        "No past tasks found. Ask the user how they usually write task lines, keep it short and technical, avoid corporate fluff.",
+    };
+  }
+
+  const avgLen =
+    lines.reduce((n, t) => n + t.length, 0) / Math.max(lines.length, 1);
+  const endsWithPeriod = lines.filter((t) => /\.\s*$/.test(t)).length;
+  const startsCapital = lines.filter((t) => /^[A-Z]/.test(t)).length;
+  const hasAnd = lines.filter((t) => /\band\b/i.test(t)).length;
+  const mentionsFrontend = lines.filter((t) => /frontend|ui|react/i.test(t))
+    .length;
+
+  return {
+    has_samples: true,
+    sample_count: lines.length,
+    avg_length_chars: Math.round(avgLen),
+    usually_sentence_case_or_fragment: endsWithPeriod < lines.length / 2,
+    often_starts_capital: startsCapital >= lines.length / 2,
+    often_uses_and: hasAnd >= lines.length / 3,
+    often_mentions_frontend_or_ui: mentionsFrontend >= lines.length / 4,
+    guidance: [
+      "Copy THIS user's voice from examples — same slang, same short technical fragments.",
+      "Do NOT rewrite into formal sentences, buzzwords, or polished corporate English.",
+      "Reuse their verbs/nouns when possible (e.g. privileges, frontend, fixes, testing).",
+      "Keep length similar to their samples; prefer one short line per work block.",
+      "Show drafted task text to the user and adjust if they say it is not their style.",
+    ].join(" "),
+    examples: lines.slice(0, 12),
+  };
+}

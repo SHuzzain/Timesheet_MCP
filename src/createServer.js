@@ -8,9 +8,12 @@ import {
   login,
   startBrowserLogin,
 } from "./session.js";
+import dayjs from "dayjs";
 import {
   buildTimesheetPayload,
+  extractRecentTasks,
   findTimesheetForDate,
+  summarizeTaskStyle,
 } from "./timesheetHelpers.js";
 
 /** Public MCP: no gateway auth; Timesheet identity is via the login tool. */
@@ -34,7 +37,11 @@ const sessionTokenField = z
 const entrySchema = z.object({
   project_id: z.number().describe("Project id from list_my_projects"),
   module_id: z.number().describe("Module id from list_my_modules"),
-  task: z.string().describe("What you worked on"),
+  task: z
+    .string()
+    .describe(
+      "Task text in THIS user's own slang/style from get_my_task_style examples — short technical fragments, not formal AI prose",
+    ),
   start_time: z
     .string()
     .describe(
@@ -89,8 +96,12 @@ export function createTimesheetServer() {
       version: "1.0.0",
     },
     {
-      instructions:
-        "NEVER ask the user to type a Timesheet password in chat. Call login with no arguments; show them login_url to open in a browser; after they sign in there, pass session_token to every later tool (list_my_projects, put_timesheet, …). Before put/update, confirm the date and entries with the user.",
+      instructions: [
+        "NEVER ask the user to type a Timesheet password in chat. Call login with no args; show login_url; pass session_token on every later tool.",
+        "TASK WORDING (critical): Before drafting or putting timesheet task text, call get_my_task_style (or get_my_timesheet) and copy THIS user's slang, length, and wording from their past tasks. Do not invent polished corporate English. If the user only says what they worked on in plain chat, rewrite it into THEIR style using those examples, then show the draft and wait for confirmation before put_timesheet.",
+        "Flow for a new day: login → get_my_task_style → list_my_projects/modules as needed → draft entries in their style → confirm → put_timesheet.",
+        "Before put/update, confirm date, times, and exact task lines with the user.",
+      ].join(" "),
     },
   );
 
@@ -272,7 +283,8 @@ export function createTimesheetServer() {
   server.registerTool(
     "get_my_timesheet",
     {
-      description: "Get timesheet rows for a month/year. Pass session_token from login.",
+      description:
+        "Get timesheet rows for a month/year. Also useful to learn how this user writes task lines. Pass session_token from login.",
       inputSchema: {
         session_token: sessionTokenField,
         month: z
@@ -295,6 +307,63 @@ export function createTimesheetServer() {
           throw new Error(payload?.message || "Failed to get timesheet");
         }
         return ok({ success: true, month, year, data: payload.result });
+      } catch (error) {
+        return fail(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "get_my_task_style",
+    {
+      description:
+        "REQUIRED before drafting task text for put_timesheet. Loads this user's recent task lines and style notes so you match their slang/wording (not generic AI English). Pass session_token from login.",
+      inputSchema: {
+        session_token: sessionTokenField,
+        months_back: z
+          .number()
+          .int()
+          .min(1)
+          .max(6)
+          .optional()
+          .describe("How many months of history to scan (default 3)"),
+      },
+      annotations: READ_ONLY,
+      _meta: PUBLIC_META,
+    },
+    async ({ session_token, months_back }, extra) => {
+      try {
+        const session = await ensureSession({ session_token, extra });
+        const back = months_back || 3;
+        const allRows = [];
+        const months_checked = [];
+
+        for (let i = 0; i < back; i++) {
+          const d = dayjs().subtract(i, "month");
+          const month = d.format("MMMM");
+          const year = d.year();
+          months_checked.push({ month, year });
+          const payload = await apiPost("/api/timesheet/get", {
+            user_id: session.user_id,
+            month,
+            year,
+          });
+          if (payload?.success && Array.isArray(payload.result)) {
+            allRows.push(...payload.result);
+          }
+        }
+
+        const recent_tasks = extractRecentTasks(allRows, { limit: 40 });
+        const style = summarizeTaskStyle(recent_tasks);
+
+        return ok({
+          success: true,
+          months_checked,
+          recent_tasks,
+          style,
+          agent_reminder:
+            "Draft new task lines to sound like recent_tasks / style.examples. Show the draft to the user before put_timesheet.",
+        });
       } catch (error) {
         return fail(error);
       }
@@ -339,7 +408,7 @@ export function createTimesheetServer() {
     "put_timesheet",
     {
       description:
-        "Create or update a timesheet for one day (upsert). If a row already exists for that date it is updated; otherwise created. WRITE — ChatGPT asks permission first. Pass session_token from login. Prefer list_my_projects + list_my_modules first.",
+        "Create or update a timesheet for one day (upsert). WRITE — asks permission. Call get_my_task_style first and write each entry.task in THIS user's slang from those examples; confirm the exact wording with the user before calling. Pass session_token from login.",
       inputSchema: {
         session_token: sessionTokenField,
         date: z.string().describe("Work date YYYY-MM-DD"),
