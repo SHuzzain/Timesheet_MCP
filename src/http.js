@@ -87,28 +87,32 @@ app.get("/", (_req, res) => {
 
 app.get("/login", (req, res) => {
   const pending = String(req.query.pending || "");
+  const pageOpts = { coffeeUrl: config.coffeeUrl };
   if (!pending || !getPendingLogin(pending)) {
     res.status(400).type("html").send(
       renderLoginPage({
+        ...pageOpts,
         error: "Missing or expired login link. Ask ChatGPT to call login again.",
         pending: "",
       }),
     );
     return;
   }
-  res.type("html").send(renderLoginPage({ pending }));
+  res.type("html").send(renderLoginPage({ ...pageOpts, pending }));
 });
 
 app.post("/login", async (req, res) => {
   const pending = String(req.body.pending || "");
   const email = String(req.body.email || "");
   const password = String(req.body.password || "");
+  const pageOpts = { coffeeUrl: config.coffeeUrl };
   try {
     await completeBrowserLogin(pending, { email, password });
-    res.type("html").send(renderLoginPage({ success: true }));
+    res.type("html").send(renderLoginPage({ ...pageOpts, success: true }));
   } catch (error) {
     res.status(401).type("html").send(
       renderLoginPage({
+        ...pageOpts,
         pending,
         error: error.message || "Login failed",
       }),

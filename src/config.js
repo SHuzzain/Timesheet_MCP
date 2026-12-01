@@ -27,4 +27,10 @@ export const config = {
     process.env.RENDER_EXTERNAL_URL ||
     "http://localhost:8080"
   ).replace(/\/$/, ""),
+  /** Razorpay Payment Link for “Buy me a coffee” on /login */
+  coffeeUrl: (
+    process.env.RAZORPAY_PAYMENT_LINK ||
+    process.env.BUY_ME_COFFEE_URL ||
+    ""
+  ).trim(),
 };
