@@ -278,6 +278,36 @@ export function extractRecentTasks(rows, { limit = 40 } = {}) {
 /**
  * Lightweight style notes from sample task lines (for the agent, not the user).
  */
+/**
+ * Soft heuristic: task text that looks like generic AI / corporate prose.
+ * Does not block save — callers attach style_warning for the agent.
+ */
+export function detectFormalAiProse(tasks = []) {
+  const buzz =
+    /\b(leverage|utilize|utilising|streamline|comprehensive|facilitate|robust|seamless|enhance|optimiz(?:e|ing)|empower|synerg|stakeholder|deliverables|holistic|cutting[- ]edge)\b/i;
+  const warnings = [];
+
+  for (const raw of tasks) {
+    const task = String(raw || "").trim();
+    if (!task) continue;
+    const reasons = [];
+    if (task.length > 140) reasons.push("very_long");
+    if ((task.match(/,/g) || []).length >= 3) reasons.push("many_commas");
+    if (buzz.test(task)) reasons.push("buzzwords");
+    if (/[.!?].*[.!?]/.test(task)) reasons.push("multi_sentence");
+    if (reasons.length) {
+      warnings.push({ task, reasons });
+    }
+  }
+
+  if (!warnings.length) return null;
+  return {
+    message:
+      "Some task lines look like formal AI prose. Offer to rewrite using get_my_task_style examples in THIS user's slang, then update_timesheet / put_timesheet again.",
+    tasks: warnings,
+  };
+}
+
 export function summarizeTaskStyle(samples) {
   const lines = (samples || []).map((s) => s.task).filter(Boolean);
   if (!lines.length) {

@@ -11,10 +11,16 @@ import {
 import dayjs from "dayjs";
 import {
   buildTimesheetPayload,
+  detectFormalAiProse,
   extractRecentTasks,
   findTimesheetForDate,
   summarizeTaskStyle,
 } from "./timesheetHelpers.js";
+import {
+  REFRESH_HINT,
+  VERSION,
+  versionPayload,
+} from "./version.js";
 
 /** Public MCP: no gateway auth; Timesheet identity is via the login tool. */
 const PUBLIC_META = {
@@ -86,6 +92,45 @@ function fail(error) {
   };
 }
 
+const STYLE_REMINDER =
+  "Task lines should match get_my_task_style examples for THIS user — short slang, not formal AI prose.";
+
+function withLoginMeta(body, sessionToken, extraMeta = {}) {
+  return ok(
+    {
+      ...body,
+      ...versionPayload(),
+    },
+    {
+      session_token: sessionToken,
+      widgetSessionId: sessionToken,
+      ...extraMeta,
+    },
+  );
+}
+
+async function loadTaskStyleForUser(session, monthsBack = 3) {
+  const allRows = [];
+  const months_checked = [];
+  for (let i = 0; i < monthsBack; i++) {
+    const d = dayjs().subtract(i, "month");
+    const month = d.format("MMMM");
+    const year = d.year();
+    months_checked.push({ month, year });
+    const payload = await apiPost("/api/timesheet/get", {
+      user_id: session.user_id,
+      month,
+      year,
+    });
+    if (payload?.success && Array.isArray(payload.result)) {
+      allRows.push(...payload.result);
+    }
+  }
+  const recent_tasks = extractRecentTasks(allRows, { limit: 40 });
+  const style = summarizeTaskStyle(recent_tasks);
+  return { months_checked, recent_tasks, style };
+}
+
 /**
  * Build a new McpServer with all Timesheet tools registered.
  */
@@ -93,13 +138,15 @@ export function createTimesheetServer() {
   const server = new McpServer(
     {
       name: "timesheet-mcp",
-      version: "1.0.0",
+      version: VERSION,
     },
     {
       instructions: [
         "NEVER ask the user to type a Timesheet password in chat. Call login with no args; show login_url; pass session_token on every later tool.",
-        "TASK WORDING (critical): Before drafting or putting timesheet task text, call get_my_task_style (or get_my_timesheet) and copy THIS user's slang, length, and wording from their past tasks. Do not invent polished corporate English. If the user only says what they worked on in plain chat, rewrite it into THEIR style using those examples, then show the draft and wait for confirmation before put_timesheet.",
-        "Flow for a new day: login → get_my_task_style → list_my_projects/modules as needed → draft entries in their style → confirm → put_timesheet.",
+        "VERSION / REFRESH: After login, call check_ready or get_my_task_style. If those tools are missing from your tool list, STOP and ask the user to Refresh the Timesheet plugin (Plugins → Timesheet → Refresh, or remove/re-add), then start a NEW chat. Do not put timesheet on a stale tool cache.",
+        "TASK WORDING (critical): Call get_my_task_style (or check_ready) before drafting. Copy THIS user's slang from examples. Do not invent polished corporate English. Show drafted task lines and wait for confirmation before put_timesheet.",
+        "Flow: login → check_ready (or get_my_task_style) → list_my_projects/modules as needed → draft in their style → confirm → put_timesheet.",
+        "If put_timesheet returns style_warning, offer a rewrite from get_my_task_style and update.",
         "Before put/update, confirm date, times, and exact task lines with the user.",
       ].join(" "),
     },
@@ -128,32 +175,93 @@ export function createTimesheetServer() {
       try {
         if (email && password) {
           const user = await login({ email, password }, extra);
-          return ok(
-            { success: true, message: "Logged in", user },
+          return withLoginMeta(
             {
+              success: true,
+              message: "Logged in",
+              user,
               session_token: user.session_token,
-              widgetSessionId: user.session_token,
             },
+            user.session_token,
           );
         }
 
         const browser = startBrowserLogin(config.publicBaseUrl, extra);
-        return ok(
+        return withLoginMeta(
           {
             success: true,
             message:
-              "Open login_url in your browser and sign in there. Do not type the password in this chat.",
+              "Open login_url in your browser and sign in there. Do not type the password in this chat. Then call check_ready or get_my_task_style; if those tools are missing, ask the user to refresh the Timesheet plugin.",
             login_url: browser.login_url,
             session_token: browser.session_token,
             expires_in_minutes: browser.expires_in_minutes,
             note: browser.note,
           },
-          {
-            session_token: browser.session_token,
-            widgetSessionId: browser.session_token,
-            login_url: browser.login_url,
-          },
+          browser.session_token,
+          { login_url: browser.login_url },
         );
+      } catch (error) {
+        return fail(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "mcp_info",
+    {
+      description:
+        "Server version, tool list, whats_new, and ChatGPT refresh instructions. Call when unsure if the plugin cache is current.",
+      inputSchema: {},
+      annotations: READ_ONLY,
+      _meta: PUBLIC_META,
+    },
+    async () => ok({ success: true, ...versionPayload() }),
+  );
+
+  server.registerTool(
+    "check_ready",
+    {
+      description:
+        "Preflight after login: confirms session, loads task style, returns next_step and refresh_hint. Prefer this before drafting a day's timesheet.",
+      inputSchema: {
+        session_token: sessionTokenField,
+        months_back: z
+          .number()
+          .int()
+          .min(1)
+          .max(6)
+          .optional()
+          .describe("Months of history for style (default 3)"),
+      },
+      annotations: READ_ONLY,
+      _meta: PUBLIC_META,
+    },
+    async ({ session_token, months_back }, extra) => {
+      try {
+        const session = await ensureSession({ session_token, extra });
+        const { months_checked, recent_tasks, style } =
+          await loadTaskStyleForUser(session, months_back || 3);
+
+        return ok({
+          success: true,
+          logged_in: true,
+          user: {
+            user_id: session.user_id,
+            userRoleID: session.userRoleID,
+            email: session.email,
+            name: session.name,
+          },
+          style_loaded: Boolean(style?.has_samples),
+          months_checked,
+          recent_tasks,
+          style,
+          next_step: style?.has_samples
+            ? "Draft today's task lines in this user's slang from style.examples, show the user, then put_timesheet after confirmation."
+            : "No past task samples. Ask how they usually write task lines; keep short and technical.",
+          missing_steps: [],
+          ...versionPayload(),
+          agent_reminder: REFRESH_HINT,
+        });
       } catch (error) {
         return fail(error);
       }
@@ -334,33 +442,15 @@ export function createTimesheetServer() {
     async ({ session_token, months_back }, extra) => {
       try {
         const session = await ensureSession({ session_token, extra });
-        const back = months_back || 3;
-        const allRows = [];
-        const months_checked = [];
-
-        for (let i = 0; i < back; i++) {
-          const d = dayjs().subtract(i, "month");
-          const month = d.format("MMMM");
-          const year = d.year();
-          months_checked.push({ month, year });
-          const payload = await apiPost("/api/timesheet/get", {
-            user_id: session.user_id,
-            month,
-            year,
-          });
-          if (payload?.success && Array.isArray(payload.result)) {
-            allRows.push(...payload.result);
-          }
-        }
-
-        const recent_tasks = extractRecentTasks(allRows, { limit: 40 });
-        const style = summarizeTaskStyle(recent_tasks);
+        const { months_checked, recent_tasks, style } =
+          await loadTaskStyleForUser(session, months_back || 3);
 
         return ok({
           success: true,
           months_checked,
           recent_tasks,
           style,
+          server_version: VERSION,
           agent_reminder:
             "Draft new task lines to sound like recent_tasks / style.examples. Show the draft to the user before put_timesheet.",
         });
@@ -503,6 +593,10 @@ export function createTimesheetServer() {
           }
         }
 
+        const style_warning = detectFormalAiProse(
+          (entries || []).map((e) => e.task),
+        );
+
         return ok({
           success: true,
           action,
@@ -523,6 +617,9 @@ export function createTimesheetServer() {
             })),
           },
           result: payload.result,
+          style_reminder: STYLE_REMINDER,
+          ...(style_warning ? { style_warning } : {}),
+          server_version: VERSION,
         });
       } catch (error) {
         return fail(error);
@@ -534,7 +631,7 @@ export function createTimesheetServer() {
     "update_timesheet",
     {
       description:
-        "Update an existing timesheet day. WRITE — asks permission. Pass session_token from login plus timesheet id from get_my_timesheet.",
+        "Update an existing timesheet day. WRITE — asks permission. Prefer task text from get_my_task_style. Pass session_token from login plus timesheet id from get_my_timesheet.",
       inputSchema: {
         session_token: sessionTokenField,
         id: z.number().describe("Existing timesheet row id"),
@@ -564,10 +661,16 @@ export function createTimesheetServer() {
             payload,
           });
         }
+        const style_warning = detectFormalAiProse(
+          (entries || []).map((e) => e.task),
+        );
         return ok({
           success: true,
           message: payload.message || "Timesheet updated",
           result: payload.result,
+          style_reminder: STYLE_REMINDER,
+          ...(style_warning ? { style_warning } : {}),
+          server_version: VERSION,
         });
       } catch (error) {
         return fail(error);

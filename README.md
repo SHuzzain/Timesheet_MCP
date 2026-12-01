@@ -19,16 +19,20 @@ The hosted MCP endpoint is **public** (no OAuth / API key on `/mcp`).
 
 | Tool | Purpose |
 |------|---------|
-| `login` | Timesheet email/password (call first) |
+| `login` | Browser login URL or email/password (call first); returns version + refresh_hint |
 | `logout` | Clear session |
 | `whoami` | Current user |
 | `list_my_projects` | Resolve `project_id` |
 | `list_my_modules` | Resolve `module_id` |
 | `get_my_timesheet` | Read month/year |
 | `get_my_task_style` | Recent task lines + slang/style for drafting |
+| `mcp_info` | Server version, tool list, whats_new, refresh instructions |
+| `check_ready` | Preflight after login (session + style + next_step) |
 | `check_holiday` | Weekend / holiday |
-| **`put_timesheet`** | **Create or update a day's timesheet** |
+| **`put_timesheet`** | **Create or update a day's timesheet** (soft `style_warning` if task text looks like generic AI prose) |
 | `update_timesheet` | Update by timesheet id (optional; put_timesheet upserts) |
+
+**Style flow:** `login` → `check_ready` / `get_my_task_style` → draft in the user's slang → confirm → `put_timesheet`.
 
 ## Live host
 
@@ -43,7 +47,15 @@ The hosted MCP endpoint is **public** (no OAuth / API key on `/mcp`).
 4. Server URL: `https://timesheet-mcp-app.onrender.com/mcp`
 5. Authentication: **No authentication**
 6. Accept warning → create → install plugin.
-7. In chat type `@` → Timesheet → ask it to **login** → open the **login_url** in a browser and sign in there (do not paste the password in chat) → then list projects / put timesheet.
+7. In chat type `@` → Timesheet → ask it to **login** → open the **login_url** in a browser and sign in there (do not paste the password in chat) → call **check_ready** (or get_my_task_style) → then list projects / put timesheet.
+
+### After an MCP update
+
+ChatGPT caches the plugin tool list. After a deploy with new tools:
+
+1. **Plugins → Timesheet → Refresh** (or remove and re-add the plugin).
+2. Start a **new chat** and `@Timesheet` again.
+3. Confirm tools like `get_my_task_style`, `mcp_info`, and `check_ready` are available before putting timesheet.
 
 ## Cursor remote config
 

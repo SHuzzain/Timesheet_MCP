@@ -17,6 +17,8 @@ const expected = [
   "list_my_modules",
   "get_my_timesheet",
   "get_my_task_style",
+  "mcp_info",
+  "check_ready",
   "check_holiday",
   "put_timesheet",
   "update_timesheet",

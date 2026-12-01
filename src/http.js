@@ -23,6 +23,12 @@ import {
 } from "./session.js";
 import { buildCoffeeTip } from "./coffeeTip.js";
 import { renderLoginPage } from "./oauth/loginPage.js";
+import {
+  REFRESH_INSTRUCTIONS,
+  TOOLS,
+  VERSION,
+  WHATS_NEW,
+} from "./version.js";
 
 const PORT = Number(process.env.PORT) || 8080;
 const PUBLIC_BASE_URL = config.publicBaseUrl;
@@ -75,9 +81,13 @@ app.get("/", (_req, res) => {
   res.json({
     ok: true,
     name: "timesheet-mcp",
+    version: VERSION,
     transport: "streamable-http",
     mcp: "/mcp",
     api: config.apiUrl,
+    tools: TOOLS,
+    whats_new: WHATS_NEW,
+    refresh: REFRESH_INSTRUCTIONS,
     auth: {
       mcp: "public",
       timesheetLogin: "browser /login (preferred) or login tool",

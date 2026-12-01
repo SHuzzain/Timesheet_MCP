@@ -11,8 +11,20 @@ Secure sign-in (do NOT paste password in chat):
 6. Open the login_url it returns in your browser
 7. Enter Timesheet email/password on that page only
 8. Return to ChatGPT; it keeps session_token for list/put tools
-9. Confirm when ChatGPT asks before put_timesheet
+9. Prefer check_ready (or get_my_task_style) before drafting a day
+10. Confirm when ChatGPT asks before put_timesheet
 
 If login_url expired: ask it to call login again.
+
+After an MCP update (new tools / version):
+- ChatGPT caches the old tool list until you refresh.
+- Plugins → Timesheet → Refresh (or remove and re-add)
+- Start a NEW chat and @Timesheet again
+- Required tools: get_my_task_style, mcp_info, check_ready
+- If those are missing, do not put timesheet until after refresh
+
+Task style:
+- Agent should draft from get_my_task_style examples (your slang), not formal AI prose
+- If put returns style_warning, rewrite and update
 
 Never type your Timesheet password into the ChatGPT message box.
