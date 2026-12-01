@@ -116,6 +116,29 @@ export function yearFromDate(dateStr) {
   return dayjs.tz(dayjs(dateStr).format("YYYY-MM-DD"), TZ).year();
 }
 
+/** Calendar "today" in Timesheet timezone (Asia/Kolkata by default). */
+export function todayInTimesheetTz() {
+  return dayjs().tz(TZ).format("YYYY-MM-DD");
+}
+
+/**
+ * Writes allowed for today or past dates only (no future).
+ */
+export function assertDateNotFuture(dateStr) {
+  const parsed = dayjs(String(dateStr).trim());
+  if (!parsed.isValid()) {
+    throw new Error(`Invalid date "${dateStr}". Use YYYY-MM-DD.`);
+  }
+  const date = parsed.format("YYYY-MM-DD");
+  const today = todayInTimesheetTz();
+  if (date > today) {
+    throw new Error(
+      `Cannot put/update a future timesheet (${date}). Only today (${today}) or past dates are allowed.`,
+    );
+  }
+  return date;
+}
+
 /**
  * Build timesheet_data rows the API expects from agent-friendly entries.
  * Times are wall-clock in TIMESHEET_TZ (default Asia/Kolkata).
@@ -231,6 +254,51 @@ export function findTimesheetForDate(rows, dateStr) {
   return (
     list.find((row) => dayjs(row.date).format("YYYY-MM-DD") === target) || null
   );
+}
+
+export function findTimesheetById(rows, id) {
+  const want = Number(id);
+  if (!Number.isFinite(want)) return null;
+  const list = Array.isArray(rows) ? rows : [];
+  return list.find((row) => Number(row.id) === want) || null;
+}
+
+/**
+ * Refuse writes when the row is missing, not owned, date-mismatched, or locked.
+ * Rows from /timesheet/get for session.user_id are already scoped; missing id = IDOR attempt.
+ */
+export function assertWritableTimesheetRow(
+  row,
+  { user_id, id, date } = {},
+) {
+  if (!row?.id) {
+    throw new Error(
+      "Timesheet not found for this user (wrong id or not your row).",
+    );
+  }
+  if (id != null && Number(row.id) !== Number(id)) {
+    throw new Error("Timesheet id does not match a row owned by this user.");
+  }
+  if (
+    user_id != null &&
+    row.user_id != null &&
+    Number(row.user_id) !== Number(user_id)
+  ) {
+    throw new Error("Timesheet does not belong to this user.");
+  }
+  if (date) {
+    const want = dayjs(date).format("YYYY-MM-DD");
+    const got = dayjs(row.date).format("YYYY-MM-DD");
+    if (got !== want) {
+      throw new Error(
+        `Timesheet id is for ${got}, not ${want}. Use put_timesheet for that date or the matching id.`,
+      );
+    }
+  }
+  if (row.isLocked) {
+    throw new Error("Timesheet is locked for this date. Please contact HR.");
+  }
+  return row;
 }
 
 /**

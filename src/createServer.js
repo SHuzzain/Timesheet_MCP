@@ -10,11 +10,16 @@ import {
 } from "./session.js";
 import dayjs from "dayjs";
 import {
+  assertDateNotFuture,
+  assertWritableTimesheetRow,
   buildTimesheetPayload,
   detectFormalAiProse,
   extractRecentTasks,
+  findTimesheetById,
   findTimesheetForDate,
+  monthNameFromDate,
   summarizeTaskStyle,
+  yearFromDate,
 } from "./timesheetHelpers.js";
 import {
   REFRESH_HINT,
@@ -109,6 +114,21 @@ function withLoginMeta(body, sessionToken, extraMeta = {}) {
   );
 }
 
+/**
+ * Load caller's month sheet and require an unlocked row they own (blocks IDOR by id).
+ */
+async function requireOwnedUnlockedTimesheet({ user_id, id, date }) {
+  const month = monthNameFromDate(date);
+  const year = yearFromDate(date);
+  const payload = await apiPost("/api/timesheet/get", {
+    user_id,
+    month,
+    year,
+  });
+  const row = findTimesheetById(payload?.result, id);
+  return assertWritableTimesheetRow(row, { user_id, id, date });
+}
+
 async function loadTaskStyleForUser(session, monthsBack = 3) {
   const allRows = [];
   const months_checked = [];
@@ -147,6 +167,7 @@ export function createTimesheetServer() {
         "TASK WORDING (critical): Call get_my_task_style (or check_ready) before drafting. Copy THIS user's slang from examples. Do not invent polished corporate English. Show drafted task lines and wait for confirmation before put_timesheet.",
         "Flow: login → check_ready (or get_my_task_style) → list_my_projects/modules as needed → draft in their style → confirm → put_timesheet.",
         "If put_timesheet returns style_warning, offer a rewrite from get_my_task_style and update.",
+        "DATES: Only today (Asia/Kolkata) or past dates may be put/updated — never future dates.",
         "Before put/update, confirm date, times, and exact task lines with the user.",
       ].join(" "),
     },
@@ -498,10 +519,12 @@ export function createTimesheetServer() {
     "put_timesheet",
     {
       description:
-        "Create or update a timesheet for one day (upsert). WRITE — asks permission. Call get_my_task_style first and write each entry.task in THIS user's slang from those examples; confirm the exact wording with the user before calling. Pass session_token from login.",
+        "Create or update a timesheet for one day (upsert). WRITE — asks permission. Date must be today (Asia/Kolkata) or a past date — future dates are rejected. Call get_my_task_style first; confirm wording with the user. Pass session_token from login.",
       inputSchema: {
         session_token: sessionTokenField,
-        date: z.string().describe("Work date YYYY-MM-DD"),
+        date: z
+          .string()
+          .describe("Work date YYYY-MM-DD — today or past only (no future)"),
         entries: z
           .array(entrySchema)
           .min(1)
@@ -517,6 +540,7 @@ export function createTimesheetServer() {
     async ({ session_token, date, entries, type }, extra) => {
       try {
         const session = await ensureSession({ session_token, extra });
+        assertDateNotFuture(date);
         const body = buildTimesheetPayload({
           user_id: session.user_id,
           userRoleID: session.userRoleID,
@@ -535,10 +559,12 @@ export function createTimesheetServer() {
           body.date,
         );
 
-        if (existing?.isLocked) {
-          throw new Error(
-            "Timesheet is locked for this date. Please contact HR.",
-          );
+        if (existing?.id) {
+          assertWritableTimesheetRow(existing, {
+            user_id: session.user_id,
+            id: existing.id,
+            date: body.date,
+          });
         }
 
         let action = "created";
@@ -564,17 +590,13 @@ export function createTimesheetServer() {
                 month: body.month,
                 year: body.year,
               });
-              const row = findTimesheetForDate(again?.result, body.date);
-              if (!row?.id) {
-                throw Object.assign(new Error(msg || "Create failed"), {
-                  payload,
-                });
-              }
-              if (row.isLocked) {
-                throw new Error(
-                  "Timesheet is locked for this date. Please contact HR.",
-                );
-              }
+              const row = assertWritableTimesheetRow(
+                findTimesheetForDate(again?.result, body.date),
+                {
+                  user_id: session.user_id,
+                  date: body.date,
+                },
+              );
               action = "updated";
               body.id = row.id;
               payload = await apiPost("/api/timesheet/edit", body);
@@ -631,11 +653,13 @@ export function createTimesheetServer() {
     "update_timesheet",
     {
       description:
-        "Update an existing timesheet day. WRITE — asks permission. Prefer task text from get_my_task_style. Pass session_token from login plus timesheet id from get_my_timesheet.",
+        "Update an existing timesheet day. WRITE — asks permission. Today or past only; id must belong to the logged-in user; locked rows rejected. Prefer put_timesheet upsert when possible.",
       inputSchema: {
         session_token: sessionTokenField,
-        id: z.number().describe("Existing timesheet row id"),
-        date: z.string().describe("Work date YYYY-MM-DD"),
+        id: z.number().describe("Existing timesheet row id from get_my_timesheet"),
+        date: z
+          .string()
+          .describe("Work date YYYY-MM-DD — today or past only; must match id"),
         entries: z.array(entrySchema).min(1).describe("Full replacement log rows"),
         type: z
           .enum(["working", "semiWorking", "leave", "weekend", "publicHoliday"])
@@ -647,13 +671,19 @@ export function createTimesheetServer() {
     async ({ session_token, id, date, entries, type }, extra) => {
       try {
         const session = await ensureSession({ session_token, extra });
+        assertDateNotFuture(date);
+        const owned = await requireOwnedUnlockedTimesheet({
+          user_id: session.user_id,
+          id,
+          date,
+        });
         const body = buildTimesheetPayload({
           user_id: session.user_id,
           userRoleID: session.userRoleID,
           date,
           entries,
           type,
-          id,
+          id: owned.id,
         });
         const payload = await apiPost("/api/timesheet/edit", body);
         if (!payload?.success) {
