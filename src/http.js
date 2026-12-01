@@ -86,9 +86,9 @@ app.get("/", (_req, res) => {
   });
 });
 
-app.get("/login", async (req, res) => {
+app.get("/login", (req, res) => {
   const pending = String(req.query.pending || "");
-  const tip = await buildCoffeeTip(config);
+  const tip = buildCoffeeTip(config);
   if (!pending || !getPendingLogin(pending)) {
     res.status(400).type("html").send(
       renderLoginPage({
@@ -106,7 +106,7 @@ app.post("/login", async (req, res) => {
   const pending = String(req.body.pending || "");
   const email = String(req.body.email || "");
   const password = String(req.body.password || "");
-  const tip = await buildCoffeeTip(config);
+  const tip = buildCoffeeTip(config);
   try {
     await completeBrowserLogin(pending, { email, password });
     res.type("html").send(renderLoginPage({ tip, success: true }));

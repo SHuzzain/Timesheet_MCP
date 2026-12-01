@@ -27,14 +27,21 @@ export const config = {
     process.env.RENDER_EXTERNAL_URL ||
     "http://localhost:8080"
   ).replace(/\/$/, ""),
-  /** Razorpay Payment Link fallback on /login */
+  /** Legacy single Razorpay link (used as ₹10 if COFFEE_LINK_10 unset) */
   coffeeUrl: (
     process.env.RAZORPAY_PAYMENT_LINK ||
     process.env.BUY_ME_COFFEE_URL ||
     ""
   ).trim(),
-  /** UPI VPA for scan QR (e.g. name@okaxis) — preferred tip method */
-  upiVpa: (process.env.UPI_VPA || process.env.UPI_ID || "").trim(),
-  upiAmount: (process.env.UPI_AMOUNT || "10").trim(),
-  upiPayeeName: (process.env.UPI_PAYEE_NAME || "Timesheet MCP").trim(),
+  /** Razorpay Payment Links for Buy me a coffee */
+  coffeeLink10: (
+    process.env.COFFEE_LINK_10 ||
+    process.env.RAZORPAY_PAYMENT_LINK_10 ||
+    ""
+  ).trim(),
+  coffeeLink15: (
+    process.env.COFFEE_LINK_15 ||
+    process.env.RAZORPAY_PAYMENT_LINK_15 ||
+    ""
+  ).trim(),
 };

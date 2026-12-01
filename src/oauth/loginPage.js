@@ -312,33 +312,12 @@ function layout({ title, body }) {
       color: rgba(154, 91, 47, 0.85);
       font-family: var(--mono);
     }
-    .tip-qr-wrap {
+    .tip-actions {
       display: flex;
-      gap: 0.85rem;
-      align-items: center;
-    }
-    .tip-qr {
-      width: 132px;
-      height: 132px;
-      border-radius: 10px;
-      background: #fff;
-      padding: 6px;
-      border: 1px solid rgba(154, 91, 47, 0.18);
-    }
-    .tip-copy {
-      margin: 0;
-      font-size: 0.86rem;
-      color: #6b4a32;
-      line-height: 1.4;
-    }
-    .tip-vpa {
-      font-family: var(--mono);
-      font-size: 0.78rem;
-      word-break: break-all;
-      color: var(--ink-soft);
+      flex-wrap: wrap;
+      gap: 0.55rem;
     }
     .coffee {
-      margin-top: 0.75rem;
       display: inline-flex;
       align-items: center;
       gap: 0.55rem;
@@ -347,12 +326,11 @@ function layout({ title, body }) {
       background: #fff;
       border: 1px solid rgba(154, 91, 47, 0.22);
       border-radius: 999px;
-      padding: 0.5rem 0.9rem 0.5rem 0.7rem;
+      padding: 0.55rem 0.95rem 0.55rem 0.75rem;
       font-weight: 600;
-      font-size: 0.88rem;
+      font-size: 0.92rem;
       transition: transform 0.15s ease, box-shadow 0.15s;
     }
-    .tip > .coffee:first-child { margin-top: 0; }
     .coffee:hover {
       transform: translateY(-1px);
       box-shadow: 0 8px 20px rgba(154, 91, 47, 0.15);
@@ -426,54 +404,26 @@ function layout({ title, body }) {
 }
 
 function renderCoffeeTip(tip) {
-  if (!tip) return "";
+  if (!tip?.options?.length) return "";
 
-  if (tip.mode === "upi" && tip.qrDataUrl) {
-    const amountLabel = tip.amount ? `₹${escapeHtml(String(tip.amount))}` : "Any amount";
-    const link = tip.coffeeUrl
-      ? `<a class="coffee" href="${escapeHtml(tip.coffeeUrl)}" target="_blank" rel="noopener noreferrer">
-           <span class="coffee-icon" aria-hidden="true">☕</span>
-           <span>Or pay via Razorpay</span>
-         </a>`
-      : "";
-    const payOnPhone = tip.upiUrl
-      ? `<a class="coffee" href="${escapeHtml(tip.upiUrl)}">
-           <span class="coffee-icon" aria-hidden="true">📱</span>
-           <span>Open UPI app</span>
-         </a>`
-      : "";
+  const buttons = tip.options
+    .map(
+      (opt) => `
+      <a class="coffee" href="${escapeHtml(opt.url)}" target="_blank" rel="noopener noreferrer">
+        <span class="coffee-icon" aria-hidden="true">☕</span>
+        <span>${escapeHtml(opt.label)}</span>
+        <span class="coffee-via">Razorpay</span>
+      </a>`,
+    )
+    .join("");
 
-    return `
-      <div class="tip">
-        <p class="tip-title"><span aria-hidden="true">☕</span> Buy me a coffee</p>
-        <p class="tip-meta">${amountLabel} · Scan with GPay / PhonePe / Paytm</p>
-        <div class="tip-qr-wrap">
-          <img class="tip-qr" src="${escapeHtml(tip.qrDataUrl)}" width="132" height="132" alt="UPI QR code" />
-          <div>
-            <p class="tip-copy">Straight UPI — no contact form. Point any UPI app at the QR.</p>
-            <p class="tip-vpa">${escapeHtml(tip.vpa)}</p>
-            ${payOnPhone}
-            ${link}
-          </div>
-        </div>
-      </div>
-    `;
-  }
-
-  if (tip.coffeeUrl || tip.mode === "link") {
-    const url = tip.coffeeUrl;
-    return `
-      <div class="tip">
-        <a class="coffee" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">
-          <span class="coffee-icon" aria-hidden="true">☕</span>
-          <span>Buy me a coffee</span>
-          <span class="coffee-via">Razorpay</span>
-        </a>
-      </div>
-    `;
-  }
-
-  return "";
+  return `
+    <div class="tip">
+      <p class="tip-title"><span aria-hidden="true">☕</span> Buy me a coffee</p>
+      <p class="tip-meta">Support Timesheet MCP — pick an amount</p>
+      <div class="tip-actions">${buttons}</div>
+    </div>
+  `;
 }
 
 function escapeHtml(value) {
