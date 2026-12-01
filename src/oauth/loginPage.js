@@ -1,19 +1,14 @@
 /**
  * Browser sign-in for Timesheet MCP (password never goes through ChatGPT).
+ * @param tip from buildCoffeeTip — UPI QR and/or Razorpay link
  */
 export function renderLoginPage({
   error = "",
   pending = "",
   success = false,
-  coffeeUrl = "",
+  tip = null,
 } = {}) {
-  const coffee = coffeeUrl
-    ? `<a class="coffee" href="${escapeHtml(coffeeUrl)}" target="_blank" rel="noopener noreferrer">
-        <span class="coffee-icon" aria-hidden="true">☕</span>
-        <span>Buy me a coffee</span>
-        <span class="coffee-via">Razorpay</span>
-      </a>`
-    : "";
+  const coffee = renderCoffeeTip(tip);
 
   if (success) {
     return layout({
@@ -294,22 +289,70 @@ function layout({ title, body }) {
       margin: 0;
     }
 
-    .coffee {
+    .tip {
       margin-top: 1.5rem;
+      padding: 1rem;
+      border-radius: 14px;
+      background: var(--coffee-bg);
+      border: 1px solid rgba(154, 91, 47, 0.2);
+      align-self: stretch;
+    }
+    .tip-title {
+      margin: 0 0 0.35rem;
+      font-weight: 650;
+      font-size: 0.95rem;
+      color: var(--coffee);
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .tip-meta {
+      margin: 0 0 0.75rem;
+      font-size: 0.82rem;
+      color: rgba(154, 91, 47, 0.85);
+      font-family: var(--mono);
+    }
+    .tip-qr-wrap {
+      display: flex;
+      gap: 0.85rem;
+      align-items: center;
+    }
+    .tip-qr {
+      width: 132px;
+      height: 132px;
+      border-radius: 10px;
+      background: #fff;
+      padding: 6px;
+      border: 1px solid rgba(154, 91, 47, 0.18);
+    }
+    .tip-copy {
+      margin: 0;
+      font-size: 0.86rem;
+      color: #6b4a32;
+      line-height: 1.4;
+    }
+    .tip-vpa {
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      word-break: break-all;
+      color: var(--ink-soft);
+    }
+    .coffee {
+      margin-top: 0.75rem;
       display: inline-flex;
       align-items: center;
       gap: 0.55rem;
-      align-self: flex-start;
       text-decoration: none;
       color: var(--coffee);
-      background: var(--coffee-bg);
+      background: #fff;
       border: 1px solid rgba(154, 91, 47, 0.22);
       border-radius: 999px;
-      padding: 0.55rem 0.95rem 0.55rem 0.75rem;
+      padding: 0.5rem 0.9rem 0.5rem 0.7rem;
       font-weight: 600;
-      font-size: 0.92rem;
+      font-size: 0.88rem;
       transition: transform 0.15s ease, box-shadow 0.15s;
     }
+    .tip > .coffee:first-child { margin-top: 0; }
     .coffee:hover {
       transform: translateY(-1px);
       box-shadow: 0 8px 20px rgba(154, 91, 47, 0.15);
@@ -380,6 +423,57 @@ function layout({ title, body }) {
   ${body}
 </body>
 </html>`;
+}
+
+function renderCoffeeTip(tip) {
+  if (!tip) return "";
+
+  if (tip.mode === "upi" && tip.qrDataUrl) {
+    const amountLabel = tip.amount ? `₹${escapeHtml(String(tip.amount))}` : "Any amount";
+    const link = tip.coffeeUrl
+      ? `<a class="coffee" href="${escapeHtml(tip.coffeeUrl)}" target="_blank" rel="noopener noreferrer">
+           <span class="coffee-icon" aria-hidden="true">☕</span>
+           <span>Or pay via Razorpay</span>
+         </a>`
+      : "";
+    const payOnPhone = tip.upiUrl
+      ? `<a class="coffee" href="${escapeHtml(tip.upiUrl)}">
+           <span class="coffee-icon" aria-hidden="true">📱</span>
+           <span>Open UPI app</span>
+         </a>`
+      : "";
+
+    return `
+      <div class="tip">
+        <p class="tip-title"><span aria-hidden="true">☕</span> Buy me a coffee</p>
+        <p class="tip-meta">${amountLabel} · Scan with GPay / PhonePe / Paytm</p>
+        <div class="tip-qr-wrap">
+          <img class="tip-qr" src="${escapeHtml(tip.qrDataUrl)}" width="132" height="132" alt="UPI QR code" />
+          <div>
+            <p class="tip-copy">Straight UPI — no contact form. Point any UPI app at the QR.</p>
+            <p class="tip-vpa">${escapeHtml(tip.vpa)}</p>
+            ${payOnPhone}
+            ${link}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (tip.coffeeUrl || tip.mode === "link") {
+    const url = tip.coffeeUrl;
+    return `
+      <div class="tip">
+        <a class="coffee" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">
+          <span class="coffee-icon" aria-hidden="true">☕</span>
+          <span>Buy me a coffee</span>
+          <span class="coffee-via">Razorpay</span>
+        </a>
+      </div>
+    `;
+  }
+
+  return "";
 }
 
 function escapeHtml(value) {

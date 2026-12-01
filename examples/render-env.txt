@@ -4,4 +4,7 @@ TIMESHEET_BASIC_PASSWORD=#12345#
 TIMESHEET_ENCRYPTION_KEY=timesheet123
 PUBLIC_BASE_URL=https://timesheet-mcp-app.onrender.com
 TIMESHEET_TZ=Asia/Kolkata
+UPI_VPA=yourname@okaxis
+UPI_AMOUNT=10
+UPI_PAYEE_NAME=Timesheet MCP
 RAZORPAY_PAYMENT_LINK=https://rzp.io/rzp/YOUR_PAYMENT_LINK_ID
