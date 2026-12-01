@@ -29,8 +29,10 @@ The hosted MCP endpoint is **public** (no OAuth / API key on `/mcp`).
 | `mcp_info` | Server version, tool list, whats_new, refresh instructions |
 | `check_ready` | Preflight after login (session + style + next_step) |
 | `check_holiday` | Weekend / holiday |
-| **`put_timesheet`** | **Create or update a day's timesheet** (soft `style_warning` if task text looks like generic AI prose) |
-| `update_timesheet` | Update by timesheet id (optional; put_timesheet upserts) |
+| **`put_timesheet`** | **Create or update a day's timesheet** (preferred). Soft `style_warning` if task text looks like generic AI prose |
+| `update_timesheet` | Deprecated — same guards; prefer `put_timesheet` |
+
+**Write guards (MCP):** today or past (Asia/Kolkata) only; reject locked / approved / billed; owned id only; no overlapping entries or over 24h; project/module must belong to the user.
 
 **Style flow:** `login` → `check_ready` / `get_my_task_style` → draft in the user's slang → confirm → `put_timesheet`.
 

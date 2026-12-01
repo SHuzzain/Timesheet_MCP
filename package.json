@@ -1,6 +1,6 @@
 {
   "name": "timesheet-mcp",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "MCP server so Claude, ChatGPT, Cursor, and other agents can put timesheet entries into the Timesheet API",
   "type": "module",
   "bin": {

@@ -31,10 +31,10 @@ export const REQUIRED_TOOLS = [
 ];
 
 export const WHATS_NEW = [
-  "get_my_task_style — match your slang from past task lines",
-  "mcp_info / check_ready — version + preflight before put",
-  "Refresh hint when ChatGPT tool cache is stale",
-  "Soft style_warning on put if task text looks like generic AI prose",
+  "Writes: today/past only; reject locked, approved, billed",
+  "Ownership check on update; prefer put_timesheet upsert",
+  "Reject overlapping times / >24h; verify project & module belong to user",
+  "get_my_task_style + soft style_warning; refresh hint for stale ChatGPT cache",
 ];
 
 export const REFRESH_INSTRUCTIONS =

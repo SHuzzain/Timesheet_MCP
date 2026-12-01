@@ -214,6 +214,7 @@ export function sumTotalHours(timesheetData) {
 
 /**
  * Build full create/update body for /api/timesheet/create|edit.
+ * On update, omit is_approved so we do not clear an existing approval flag.
  */
 export function buildTimesheetPayload({
   user_id,
@@ -238,11 +239,72 @@ export function buildTimesheetPayload({
     timesheet_data,
     total_hours,
     ...totals,
-    is_approved: null,
   };
 
-  if (id != null) body.id = id;
+  if (id == null) {
+    body.is_approved = null;
+  } else {
+    body.id = id;
+  }
   return body;
+}
+
+/** True when approval is fully approved (not pending / null). */
+export function isTimesheetApproved(row) {
+  const v = row?.is_approved;
+  return v === true || v === 1 || v === "true";
+}
+
+/** HR marked the day/month billable via setBillable. */
+export function isTimesheetBilled(row) {
+  const v = row?.isBillable;
+  return v === true || v === 1 || v === "true";
+}
+
+/**
+ * Reject empty tasks, overlapping intervals, or >24h total for one day.
+ * Uses built timesheet_data rows (ISO time_spent).
+ */
+export function assertSaneTimesheetEntries(timesheetData = []) {
+  if (!Array.isArray(timesheetData) || !timesheetData.length) {
+    throw new Error("At least one timesheet entry is required.");
+  }
+
+  const intervals = [];
+  for (const row of timesheetData) {
+    const task = String(row?.task || "").trim();
+    if (!task) {
+      throw new Error("Each entry needs a non-empty task description.");
+    }
+    const start = row?.time_spent?.[0];
+    const end = row?.time_spent?.[1];
+    if (!start || !end) {
+      throw new Error(`Entry "${task}" is missing start/end time.`);
+    }
+    const a = dayjs(start).valueOf();
+    const b = dayjs(end).valueOf();
+    if (!(b > a)) {
+      throw new Error(`Entry "${task}" has invalid time range.`);
+    }
+    intervals.push({ task, a, b });
+  }
+
+  intervals.sort((x, y) => x.a - y.a);
+  for (let i = 1; i < intervals.length; i++) {
+    if (intervals[i].a < intervals[i - 1].b) {
+      throw new Error(
+        `Overlapping entries: "${intervals[i - 1].task}" and "${intervals[i].task}". Adjust times so they do not overlap.`,
+      );
+    }
+  }
+
+  const total = sumTotalHours(timesheetData);
+  if (total > 24) {
+    throw new Error(
+      `Total hours ${total} exceed 24 for one day. Fix entry times before putting.`,
+    );
+  }
+  return total;
 }
 
 /**
@@ -264,8 +326,8 @@ export function findTimesheetById(rows, id) {
 }
 
 /**
- * Refuse writes when the row is missing, not owned, date-mismatched, or locked.
- * Rows from /timesheet/get for session.user_id are already scoped; missing id = IDOR attempt.
+ * Refuse writes when the row is missing, not owned, date-mismatched, locked,
+ * approved, or billed. Rows from /get for session.user_id are already scoped.
  */
 export function assertWritableTimesheetRow(
   row,
@@ -297,6 +359,16 @@ export function assertWritableTimesheetRow(
   }
   if (row.isLocked) {
     throw new Error("Timesheet is locked for this date. Please contact HR.");
+  }
+  if (isTimesheetApproved(row)) {
+    throw new Error(
+      "Timesheet is already approved. MCP cannot change approved days — contact your approver/HR.",
+    );
+  }
+  if (isTimesheetBilled(row)) {
+    throw new Error(
+      "Timesheet is marked billed. MCP cannot change billed days — contact HR.",
+    );
   }
   return row;
 }

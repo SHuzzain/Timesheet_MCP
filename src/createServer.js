@@ -11,6 +11,7 @@ import {
 import dayjs from "dayjs";
 import {
   assertDateNotFuture,
+  assertSaneTimesheetEntries,
   assertWritableTimesheetRow,
   buildTimesheetPayload,
   detectFormalAiProse,
@@ -115,7 +116,7 @@ function withLoginMeta(body, sessionToken, extraMeta = {}) {
 }
 
 /**
- * Load caller's month sheet and require an unlocked row they own (blocks IDOR by id).
+ * Load caller's month sheet and require a writable row they own (blocks IDOR by id).
  */
 async function requireOwnedUnlockedTimesheet({ user_id, id, date }) {
   const month = monthNameFromDate(date);
@@ -127,6 +128,61 @@ async function requireOwnedUnlockedTimesheet({ user_id, id, date }) {
   });
   const row = findTimesheetById(payload?.result, id);
   return assertWritableTimesheetRow(row, { user_id, id, date });
+}
+
+function flattenModules(modulesPayload) {
+  if (Array.isArray(modulesPayload)) return modulesPayload;
+  return [
+    ...(modulesPayload?.mainModules || []),
+    ...(modulesPayload?.draftModules || []),
+  ];
+}
+
+/** Ensure each entry.project_id / module_id is on this user's lists. */
+async function assertEntriesBelongToUser(session, entries = []) {
+  const projectsPayload = await apiPost("/api/project/userProject", {
+    id: session.user_id,
+    userRoleID: session.userRoleID,
+  });
+  if (!projectsPayload?.success) {
+    throw new Error(projectsPayload?.message || "Failed to verify projects");
+  }
+  const allowedProjects = new Set(
+    (projectsPayload.result || []).map((p) => Number(p.value)),
+  );
+  const moduleCache = new Map();
+
+  for (const entry of entries) {
+    const project_id = Number(entry.project_id);
+    const module_id = Number(entry.module_id);
+    if (!allowedProjects.has(project_id)) {
+      throw new Error(
+        `project_id ${project_id} is not assigned to this user. Call list_my_projects.`,
+      );
+    }
+    if (!moduleCache.has(project_id)) {
+      const modPayload = await apiPost("/api/module/userModule", {
+        id: session.user_id,
+        userRoleID: session.userRoleID,
+        project_id,
+      });
+      if (!modPayload?.success) {
+        throw new Error(
+          modPayload?.message || `Failed to verify modules for project ${project_id}`,
+        );
+      }
+      const mods = flattenModules(modPayload.result).map((m) => ({
+        module_id: Number(m.value),
+        module_name: m.label || m.title,
+      }));
+      moduleCache.set(project_id, new Set(mods.map((m) => m.module_id)));
+    }
+    if (!moduleCache.get(project_id).has(module_id)) {
+      throw new Error(
+        `module_id ${module_id} is not valid for project ${project_id}. Call list_my_modules.`,
+      );
+    }
+  }
 }
 
 async function loadTaskStyleForUser(session, monthsBack = 3) {
@@ -168,6 +224,7 @@ export function createTimesheetServer() {
         "Flow: login → check_ready (or get_my_task_style) → list_my_projects/modules as needed → draft in their style → confirm → put_timesheet.",
         "If put_timesheet returns style_warning, offer a rewrite from get_my_task_style and update.",
         "DATES: Only today (Asia/Kolkata) or past dates may be put/updated — never future dates.",
+        "Do not put locked, approved, or billed days. Prefer put_timesheet over update_timesheet.",
         "Before put/update, confirm date, times, and exact task lines with the user.",
       ].join(" "),
     },
@@ -519,7 +576,7 @@ export function createTimesheetServer() {
     "put_timesheet",
     {
       description:
-        "Create or update a timesheet for one day (upsert). WRITE — asks permission. Date must be today (Asia/Kolkata) or a past date — future dates are rejected. Call get_my_task_style first; confirm wording with the user. Pass session_token from login.",
+        "Create or update a timesheet for one day (upsert). WRITE — asks permission. Today/past only; rejects locked, approved, billed, overlapping times, and project/module not on the user. Prefer this over update_timesheet.",
       inputSchema: {
         session_token: sessionTokenField,
         date: z
@@ -541,6 +598,7 @@ export function createTimesheetServer() {
       try {
         const session = await ensureSession({ session_token, extra });
         assertDateNotFuture(date);
+        await assertEntriesBelongToUser(session, entries);
         const body = buildTimesheetPayload({
           user_id: session.user_id,
           userRoleID: session.userRoleID,
@@ -548,6 +606,7 @@ export function createTimesheetServer() {
           entries,
           type,
         });
+        assertSaneTimesheetEntries(body.timesheet_data);
 
         const existingPayload = await apiPost("/api/timesheet/get", {
           user_id: session.user_id,
@@ -653,7 +712,7 @@ export function createTimesheetServer() {
     "update_timesheet",
     {
       description:
-        "Update an existing timesheet day. WRITE — asks permission. Today or past only; id must belong to the logged-in user; locked rows rejected. Prefer put_timesheet upsert when possible.",
+        "DEPRECATED — prefer put_timesheet (upsert). Same guards: today/past, owned id, not locked/approved/billed, sane times, user project/module.",
       inputSchema: {
         session_token: sessionTokenField,
         id: z.number().describe("Existing timesheet row id from get_my_timesheet"),
@@ -672,6 +731,7 @@ export function createTimesheetServer() {
       try {
         const session = await ensureSession({ session_token, extra });
         assertDateNotFuture(date);
+        await assertEntriesBelongToUser(session, entries);
         const owned = await requireOwnedUnlockedTimesheet({
           user_id: session.user_id,
           id,
@@ -685,6 +745,7 @@ export function createTimesheetServer() {
           type,
           id: owned.id,
         });
+        assertSaneTimesheetEntries(body.timesheet_data);
         const payload = await apiPost("/api/timesheet/edit", body);
         if (!payload?.success) {
           throw Object.assign(new Error(payload?.message || "Update failed"), {
