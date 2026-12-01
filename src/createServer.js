@@ -73,7 +73,9 @@ const entrySchema = z.object({
   consider_bill: z
     .enum(["bill", "nonbill"])
     .optional()
-    .describe("bill or nonbill; default bill when omitted"),
+    .describe(
+      "bill or nonbill. Permission(2)/Leave(3) default to nonbill and are excluded from total_hours like the UI",
+    ),
 });
 
 function ok(data, meta) {

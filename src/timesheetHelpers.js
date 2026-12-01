@@ -10,17 +10,52 @@ dayjs.extend(customParseFormat);
 /** Timesheet UI users are in India; Render runs UTC — always build wall-clock times in this zone. */
 const TZ = process.env.TIMESHEET_TZ || "Asia/Kolkata";
 
-const ONE_BY_SIXTY = 1 / 60;
+/**
+ * Exact constant from Timesheet UI / backend helpers/timeCalculator.js
+ * (not 1/60 — matches conversion tooltip 0.25 / 0.50 / 0.75).
+ */
+const ONE_BY_SIXTY = 0.0166666666666667;
+
+/** Special projects: Permission(2) & Leave(3) → consider_bill nonbill in the UI. */
+const NONBILL_PROJECT_IDS = new Set([2, 3]);
 
 /**
- * Hours between two dayjs/ISO values (same formula as the Timesheet UI).
+ * Same as frontend convertTimeToOne(time_spent) — raw hour float before formatNumber.
+ */
+export function convertTimeToOne(timespentArr) {
+  if (!timespentArr?.length || !timespentArr[0] || !timespentArr[1]) return 0;
+  const milliSec =
+    dayjs(timespentArr[1]).valueOf() - dayjs(timespentArr[0]).valueOf();
+  const calMints = milliSec / (1000 * 60);
+  const mintsToRound =
+    calMints * ONE_BY_SIXTY > 0 ? calMints * ONE_BY_SIXTY : 0;
+  return mintsToRound || 0;
+}
+
+/** Same as AddLogBdyDnD formatNumber — 1, "0.25", "2.50", etc. */
+export function formatHoursNumber(mintsToRound) {
+  const roundedNumber = Number(mintsToRound).toFixed(2);
+  if (roundedNumber.endsWith(".00")) {
+    return Math.floor(Number(roundedNumber));
+  }
+  return Number(roundedNumber);
+}
+
+/**
+ * Hours between two dayjs/ISO values (UI-compatible, 2-decimal).
  */
 export function hoursBetween(start, end) {
-  if (!start || !end) return 0;
-  const milliSec = dayjs(end).valueOf() - dayjs(start).valueOf();
-  const minutes = milliSec / (1000 * 60);
-  const hours = minutes * ONE_BY_SIXTY;
-  return hours > 0 ? Number(hours.toFixed(2)) : 0;
+  return formatHoursNumber(convertTimeToOne([start, end]));
+}
+
+export function defaultConsiderBill(entry) {
+  if (entry?.consider_bill === "bill" || entry?.consider_bill === "nonbill") {
+    return entry.consider_bill;
+  }
+  const projectId = Number(entry?.project_id);
+  if (NONBILL_PROJECT_IDS.has(projectId)) return "nonbill";
+  if (entry?.billable === false) return "nonbill";
+  return "bill";
 }
 
 function paddedHm(h, m) {
@@ -153,9 +188,9 @@ export function buildTimesheetData(dateStr, entries = []) {
     if (dayjs(endIso).valueOf() <= dayjs(startIso).valueOf()) {
       endIso = combineDateAndTime(dateStr, end, { nextDay: true });
     }
-    const individual_hours = hoursBetween(startIso, endIso);
-    const consider_bill =
-      entry.consider_bill || (entry.billable === false ? "nonbill" : "bill");
+    const time_spent = [startIso, endIso];
+    const individual_hours = formatHoursNumber(convertTimeToOne(time_spent));
+    const consider_bill = defaultConsiderBill(entry);
 
     return {
       project_id: entry.project_id,
@@ -165,7 +200,7 @@ export function buildTimesheetData(dateStr, entries = []) {
       task: entry.task,
       leave_duration: null,
       billable: Boolean(entry.billable),
-      time_spent: [startIso, endIso],
+      time_spent,
       consider_bill,
       individual_hours,
       task_type: false,
@@ -175,18 +210,21 @@ export function buildTimesheetData(dateStr, entries = []) {
   });
 }
 
+/**
+ * Same rules as AddLogBdyDnD calculatebillable.
+ */
 export function calculateBillableTotals(timesheetData) {
   let bill = 0;
   let nonbill = 0;
 
   for (const itm of timesheetData) {
-    const hrs = hoursBetween(itm?.time_spent?.[0], itm?.time_spent?.[1]);
+    const hrs = convertTimeToOne(itm?.time_spent);
     if (itm.billable === true && itm.consider_bill === "bill") {
       bill += hrs;
     } else if (
       itm.billable === false &&
       itm.consider_bill === "bill" &&
-      itm.project_id !== 1
+      Number(itm.project_id) !== 1
     ) {
       nonbill += hrs;
     }
@@ -198,18 +236,18 @@ export function calculateBillableTotals(timesheetData) {
   };
 }
 
+/**
+ * Same as AddLogBdyDnD sumUpTotalHrs — only rows with consider_bill === "bill"
+ * (Permission/Leave use nonbill and are excluded from total hrs).
+ */
 export function sumTotalHours(timesheetData) {
-  return Number(
-    timesheetData
-      .reduce(
-        (sum, row) =>
-          sum +
-          (Number(row.individual_hours) ||
-            hoursBetween(row?.time_spent?.[0], row?.time_spent?.[1])),
-        0,
-      )
-      .toFixed(2),
-  );
+  let accTotal = 0;
+  for (const item of timesheetData || []) {
+    if (item?.consider_bill !== "bill") continue;
+    if (!item?.time_spent?.[0] || !item?.time_spent?.[1]) continue;
+    accTotal += convertTimeToOne(item.time_spent);
+  }
+  return Number(Number(accTotal).toFixed(2));
 }
 
 /**

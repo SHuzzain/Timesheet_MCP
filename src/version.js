@@ -31,10 +31,10 @@ export const REQUIRED_TOOLS = [
 ];
 
 export const WHATS_NEW = [
+  "Hour math matches Timesheet UI (0.25=15m); total_hours excludes Permission/Leave",
   "Writes: today/past only; reject locked, approved, billed",
-  "Ownership check on update; prefer put_timesheet upsert",
-  "Reject overlapping times / >24h; verify project & module belong to user",
-  "get_my_task_style + soft style_warning; refresh hint for stale ChatGPT cache",
+  "Ownership check; prefer put_timesheet; verify project/module",
+  "get_my_task_style + refresh hint for stale ChatGPT plugin cache",
 ];
 
 export const REFRESH_INSTRUCTIONS =
