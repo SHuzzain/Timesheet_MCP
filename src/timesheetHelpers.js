@@ -143,12 +143,27 @@ export function combineDateAndTime(dateStr, timeHm, { nextDay = false } = {}) {
   return local.toISOString();
 }
 
+/**
+ * Calendar YYYY-MM-DD in Timesheet TZ.
+ * API dates are often UTC midnight IST (e.g. 2026-12-01T18:30:00Z = Dec 2 IST).
+ * Plain dayjs(...).format("YYYY-MM-DD") would shift those to the previous UTC day.
+ */
+export function calendarDateInTz(value) {
+  const raw = String(value ?? "").trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const parsed = dayjs(value);
+  if (!parsed.isValid()) {
+    throw new Error(`Invalid date "${value}". Use YYYY-MM-DD.`);
+  }
+  return parsed.tz(TZ).format("YYYY-MM-DD");
+}
+
 export function monthNameFromDate(dateStr) {
-  return dayjs.tz(dayjs(dateStr).format("YYYY-MM-DD"), TZ).format("MMMM");
+  return dayjs.tz(calendarDateInTz(dateStr), TZ).format("MMMM");
 }
 
 export function yearFromDate(dateStr) {
-  return dayjs.tz(dayjs(dateStr).format("YYYY-MM-DD"), TZ).year();
+  return dayjs.tz(calendarDateInTz(dateStr), TZ).year();
 }
 
 /** Calendar "today" in Timesheet timezone (Asia/Kolkata by default). */
@@ -349,10 +364,10 @@ export function assertSaneTimesheetEntries(timesheetData = []) {
  * Find an existing timesheet row id for a calendar date in a /get result list.
  */
 export function findTimesheetForDate(rows, dateStr) {
-  const target = dayjs(dateStr).format("YYYY-MM-DD");
+  const target = calendarDateInTz(dateStr);
   const list = Array.isArray(rows) ? rows : [];
   return (
-    list.find((row) => dayjs(row.date).format("YYYY-MM-DD") === target) || null
+    list.find((row) => calendarDateInTz(row.date) === target) || null
   );
 }
 
@@ -387,11 +402,11 @@ export function assertWritableTimesheetRow(
     throw new Error("Timesheet does not belong to this user.");
   }
   if (date) {
-    const want = dayjs(date).format("YYYY-MM-DD");
-    const got = dayjs(row.date).format("YYYY-MM-DD");
+    const want = calendarDateInTz(date);
+    const got = calendarDateInTz(row.date);
     if (got !== want) {
       throw new Error(
-        `Timesheet id is for ${got}, not ${want}. Use put_timesheet for that date or the matching id.`,
+        `Timesheet id is for ${got}, not ${want}. Use put_timesheet with the correct date.`,
       );
     }
   }
@@ -424,7 +439,7 @@ export function extractRecentTasks(rows, { limit = 40 } = {}) {
   const seen = new Set();
 
   for (const row of list) {
-    const date = dayjs(row.date).format("YYYY-MM-DD");
+    const date = calendarDateInTz(row.date);
     const entries = Array.isArray(row.timesheet_data) ? row.timesheet_data : [];
     for (const entry of entries) {
       const task = String(entry?.task || "").trim();

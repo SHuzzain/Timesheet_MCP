@@ -49,11 +49,7 @@ const sessionTokenField = z
 const entrySchema = z.object({
   project_id: z.number().describe("Project id from list_my_projects"),
   module_id: z.number().describe("Module id from list_my_modules"),
-  task: z
-    .string()
-    .describe(
-      "Task text in THIS user's own slang/style from get_my_task_style examples — short technical fragments, not formal AI prose",
-    ),
+  task: z.string().describe("Task / work description for this log row"),
   start_time: z
     .string()
     .describe(
@@ -128,7 +124,23 @@ async function requireOwnedUnlockedTimesheet({ user_id, id, date }) {
     month,
     year,
   });
-  const row = findTimesheetById(payload?.result, id);
+  const rows = payload?.result;
+  let row = findTimesheetById(rows, id);
+  if (!row?.id) {
+    const byDate = findTimesheetForDate(rows, date);
+    if (byDate?.id) {
+      throw new Error(
+        `Timesheet id ${id} was not found for ${date}. That date's id is ${byDate.id}. Prefer put_timesheet (upsert by date) instead of update_timesheet.`,
+      );
+    }
+    const ids = (Array.isArray(rows) ? rows : [])
+      .map((r) => r?.id)
+      .filter(Boolean)
+      .slice(0, 20);
+    throw new Error(
+      `Timesheet id ${id} not found for ${month} ${year}. Available ids: ${ids.join(", ") || "none"}. Prefer put_timesheet.`,
+    );
+  }
   return assertWritableTimesheetRow(row, { user_id, id, date });
 }
 
@@ -578,12 +590,10 @@ export function createTimesheetServer() {
     "put_timesheet",
     {
       description:
-        "Create or update a timesheet for one day (upsert). WRITE — asks permission. Today/past only; rejects locked, approved, billed, overlapping times, and project/module not on the user. Prefer this over update_timesheet.",
+        "Create or update one day's timesheet by date (upsert). Requires session_token. Date must be today or past (Asia/Kolkata). Rejects locked, approved, or billed days; validates projects/modules and non-overlapping times.",
       inputSchema: {
         session_token: sessionTokenField,
-        date: z
-          .string()
-          .describe("Work date YYYY-MM-DD — today or past only (no future)"),
+        date: z.string().describe("Work date YYYY-MM-DD (today or past)"),
         entries: z
           .array(entrySchema)
           .min(1)
@@ -651,13 +661,19 @@ export function createTimesheetServer() {
                 month: body.month,
                 year: body.year,
               });
-              const row = assertWritableTimesheetRow(
-                findTimesheetForDate(again?.result, body.date),
-                {
-                  user_id: session.user_id,
-                  date: body.date,
-                },
-              );
+              const found = findTimesheetForDate(again?.result, body.date);
+              if (!found?.id) {
+                throw Object.assign(
+                  new Error(
+                    `Timesheet already exists for ${body.date} but could not resolve its id after create conflict. Call get_my_timesheet for ${body.month} ${body.year}, then put_timesheet again.`,
+                  ),
+                  { payload },
+                );
+              }
+              const row = assertWritableTimesheetRow(found, {
+                user_id: session.user_id,
+                date: body.date,
+              });
               action = "updated";
               body.id = row.id;
               payload = await apiPost("/api/timesheet/edit", body);
@@ -714,13 +730,11 @@ export function createTimesheetServer() {
     "update_timesheet",
     {
       description:
-        "DEPRECATED — prefer put_timesheet (upsert). Same guards: today/past, owned id, not locked/approved/billed, sane times, user project/module.",
+        "Update an existing timesheet by id. Prefer put_timesheet for most cases. Requires session_token, matching date, and an id from get_my_timesheet.",
       inputSchema: {
         session_token: sessionTokenField,
         id: z.number().describe("Existing timesheet row id from get_my_timesheet"),
-        date: z
-          .string()
-          .describe("Work date YYYY-MM-DD — today or past only; must match id"),
+        date: z.string().describe("Work date YYYY-MM-DD matching that id"),
         entries: z.array(entrySchema).min(1).describe("Full replacement log rows"),
         type: z
           .enum(["working", "semiWorking", "leave", "weekend", "publicHoliday"])

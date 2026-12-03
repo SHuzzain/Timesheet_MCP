@@ -31,10 +31,10 @@ export const REQUIRED_TOOLS = [
 ];
 
 export const WHATS_NEW = [
-  "Hour math matches Timesheet UI (0.25=15m); total_hours excludes Permission/Leave",
+  "Fix date match for India TZ (stops false 'Timesheet not found' on update)",
+  "Hour math matches Timesheet UI; total_hours excludes Permission/Leave",
   "Writes: today/past only; reject locked, approved, billed",
-  "Ownership check; prefer put_timesheet; verify project/module",
-  "get_my_task_style + refresh hint for stale ChatGPT plugin cache",
+  "Prefer put_timesheet; softer tool text for ChatGPT approval UI",
 ];
 
 export const REFRESH_INSTRUCTIONS =
