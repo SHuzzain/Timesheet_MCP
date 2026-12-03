@@ -234,13 +234,11 @@ export function createTimesheetServer() {
     {
       instructions: [
         "NEVER ask the user to type a Timesheet password in chat. Call login with no args; show login_url; pass session_token on every later tool.",
-        "VERSION / REFRESH: After login, call check_ready or get_my_task_style. If those tools are missing from your tool list, STOP and ask the user to Refresh the Timesheet plugin (Plugins → Timesheet → Refresh, or remove/re-add), then start a NEW chat. Do not put timesheet on a stale tool cache.",
-        "TASK WORDING (critical): Call get_my_task_style (or check_ready) before drafting. Copy THIS user's slang from examples. Do not invent polished corporate English. Show drafted task lines and wait for confirmation before put_timesheet.",
-        "Flow: login → check_ready (or get_my_task_style) → list_my_projects/modules as needed → draft in their style → confirm → put_timesheet.",
-        "If put_timesheet returns style_warning, offer a rewrite from get_my_task_style and update.",
-        "DATES: Only today (Asia/Kolkata) or past dates may be put/updated — never future dates.",
-        "Do not put locked, approved, or billed days. Prefer put_timesheet over update_timesheet.",
-        "Before put/update, confirm date, times, and exact task lines with the user.",
+        "VERSION / REFRESH: After login, call check_ready or get_my_task_style. If those tools are missing, ask the user to Refresh the Timesheet plugin and start a NEW chat.",
+        "TASK WORDING: Call get_my_task_style before drafting; match THIS user's examples; show draft before put.",
+        "WRITE FLOW (avoid timeouts): prepare_timesheet_put → then put_timesheet with the returned timesheet_id when present. Prefer put_timesheet over update_timesheet.",
+        "On fetch failed / timeout: wake the MCP (health), retry prepare then put once with id — do not create a second row.",
+        "DATES: Only today (Asia/Kolkata) or past. Do not put locked, approved, or billed days.",
       ].join(" "),
     },
   );
@@ -597,23 +595,22 @@ export function createTimesheetServer() {
   );
 
   server.registerTool(
-    "put_timesheet",
+    "prepare_timesheet_put",
     {
       description:
-        "Create or update one day's timesheet by date (upsert). Requires session_token. Date must be today or past (Asia/Kolkata). Rejects locked, approved, or billed days; validates projects/modules and non-overlapping times.",
+        "Read-only preflight before put: validates date/entries, resolves timesheet_id for that day, checks locked/approved/billed. Then call put_timesheet with the returned timesheet_id to keep the write short.",
       inputSchema: {
         session_token: sessionTokenField,
         date: z.string().describe("Work date YYYY-MM-DD (today or past)"),
         entries: z
           .array(entrySchema)
           .min(1)
-          .describe("One or more work log rows for the day"),
+          .describe("Proposed work log rows for the day"),
         type: z
           .enum(["working", "semiWorking", "leave", "weekend", "publicHoliday"])
-          .default("working")
-          .describe("Day type; usually working"),
+          .default("working"),
       },
-      annotations: WRITE,
+      annotations: READ_ONLY,
       _meta: PUBLIC_META,
     },
     async ({ session_token, date, entries, type }, extra) => {
@@ -636,7 +633,117 @@ export function createTimesheetServer() {
           year: body.year,
         });
         const monthRows = normalizeTimesheetRows(existingPayload?.result);
-        let existing = findTimesheetForDate(monthRows, body.date);
+        const existing = findTimesheetForDate(monthRows, body.date);
+
+        let writable = true;
+        let block_reason = null;
+        if (existing?.id) {
+          try {
+            assertWritableTimesheetRow(existing, {
+              user_id: session.user_id,
+              id: existing.id,
+              date: body.date,
+            });
+          } catch (error) {
+            writable = false;
+            block_reason = error.message;
+          }
+        }
+
+        return ok({
+          success: true,
+          date: body.date,
+          month: body.month,
+          year: body.year,
+          exists: Boolean(existing?.id),
+          timesheet_id: existing?.id || null,
+          writable,
+          block_reason,
+          total_hours: body.total_hours,
+          entry_preview: body.timesheet_data.map((e) => ({
+            project_id: e.project_id,
+            module_id: e.module_id,
+            task: e.task,
+            individual_hours: e.individual_hours,
+            consider_bill: e.consider_bill,
+          })),
+          next_step: !writable
+            ? "Do not put — see block_reason."
+            : existing?.id
+              ? `Call put_timesheet with id=${existing.id}, same date/entries (skips project re-check for a faster edit).`
+              : "Call put_timesheet with same date/entries to create (omit id).",
+          server_version: VERSION,
+        });
+      } catch (error) {
+        return fail(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "put_timesheet",
+    {
+      description:
+        "Create or update one day's timesheet (upsert). Pass optional id from prepare_timesheet_put/get_my_timesheet for a faster edit. Date must be today or past.",
+      inputSchema: {
+        session_token: sessionTokenField,
+        date: z.string().describe("Work date YYYY-MM-DD (today or past)"),
+        entries: z
+          .array(entrySchema)
+          .min(1)
+          .describe("One or more work log rows for the day"),
+        type: z
+          .enum(["working", "semiWorking", "leave", "weekend", "publicHoliday"])
+          .default("working")
+          .describe("Day type; usually working"),
+        id: z
+          .number()
+          .optional()
+          .describe(
+            "Existing timesheet id from prepare_timesheet_put or get_my_timesheet — forces edit path",
+          ),
+      },
+      annotations: WRITE,
+      _meta: PUBLIC_META,
+    },
+    async ({ session_token, date, entries, type, id }, extra) => {
+      try {
+        const session = await ensureSession({ session_token, extra });
+        assertDateNotFuture(date);
+
+        // When id is known (after prepare), skip membership round-trips to beat ChatGPT timeouts.
+        if (id == null) {
+          await assertEntriesBelongToUser(session, entries);
+        }
+
+        const body = buildTimesheetPayload({
+          user_id: session.user_id,
+          userRoleID: session.userRoleID,
+          date,
+          entries,
+          type,
+        });
+        assertSaneTimesheetEntries(body.timesheet_data);
+
+        const existingPayload = await apiPost("/api/timesheet/get", {
+          user_id: session.user_id,
+          month: body.month,
+          year: body.year,
+        });
+        const monthRows = normalizeTimesheetRows(existingPayload?.result);
+        let existing =
+          id != null
+            ? findTimesheetById(monthRows, id)
+            : findTimesheetForDate(monthRows, body.date);
+
+        if (id != null && !existing?.id) {
+          const byDate = findTimesheetForDate(monthRows, body.date);
+          throw new Error(
+            byDate?.id
+              ? `id ${id} not found for ${body.date}; that date's id is ${byDate.id}. Retry put with id=${byDate.id}.`
+              : `id ${id} not found for ${body.month} ${body.year}. Call prepare_timesheet_put first.`,
+          );
+        }
 
         if (existing?.id) {
           assertWritableTimesheetRow(existing, {
@@ -661,7 +768,6 @@ export function createTimesheetServer() {
         } else {
           payload = await apiPost("/api/timesheet/create", body);
           if (!payload?.success) {
-            // Race / missed lookup: create said exists — resolve id and edit.
             const msg = String(payload?.message || "");
             if (/already exist/i.test(msg)) {
               const again = await apiPost("/api/timesheet/get", {
@@ -678,7 +784,7 @@ export function createTimesheetServer() {
                 }));
                 throw Object.assign(
                   new Error(
-                    `Timesheet already exists for ${body.date} but id lookup failed. Sample rows: ${JSON.stringify(sample)}. Retry put_timesheet.`,
+                    `Timesheet already exists for ${body.date} but id lookup failed. Sample rows: ${JSON.stringify(sample)}. Retry prepare_timesheet_put then put with timesheet_id.`,
                   ),
                   { payload },
                 );

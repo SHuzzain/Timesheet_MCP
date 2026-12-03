@@ -11,7 +11,7 @@ Secure sign-in (do NOT paste password in chat):
 6. Open the login_url it returns in your browser
 7. Enter Timesheet email/password on that page only
 8. Return to ChatGPT; it keeps session_token for list/put tools
-9. Prefer check_ready (or get_my_task_style) before drafting a day
+9. Prefer prepare_timesheet_put before put_timesheet (shorter write)
 10. Confirm when ChatGPT asks before put_timesheet
 
 If login_url expired: ask it to call login again.
@@ -20,8 +20,13 @@ After an MCP update (new tools / version):
 - ChatGPT caches the old tool list until you refresh.
 - Plugins → Timesheet → Refresh (or remove and re-add)
 - Start a NEW chat and @Timesheet again
-- Required tools: get_my_task_style, mcp_info, check_ready
+- Required tools: get_my_task_style, mcp_info, check_ready, prepare_timesheet_put
 - If those are missing, do not put timesheet until after refresh
+
+If put returns "fetch failed":
+- Open https://timesheet-mcp-app.onrender.com/ to wake the free host
+- Retry prepare_timesheet_put, then put_timesheet with the returned timesheet_id
+- Do not create a second row for the same date
 
 Task style:
 - Agent should draft from get_my_task_style examples (your slang), not formal AI prose

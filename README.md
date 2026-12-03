@@ -29,12 +29,15 @@ The hosted MCP endpoint is **public** (no OAuth / API key on `/mcp`).
 | `mcp_info` | Server version, tool list, whats_new, refresh instructions |
 | `check_ready` | Preflight after login (session + style + next_step) |
 | `check_holiday` | Weekend / holiday |
-| **`put_timesheet`** | **Create or update a day's timesheet** (preferred). Soft `style_warning` if task text looks like generic AI prose |
+| `prepare_timesheet_put` | Read-only preflight: resolve `timesheet_id`, validate entries (use before put to avoid ChatGPT timeouts) |
+| **`put_timesheet`** | **Create or update a day's timesheet** (preferred). Pass optional `id` from prepare for a faster edit |
 | `update_timesheet` | Deprecated — same guards; prefer `put_timesheet` |
 
 **Write guards (MCP):** today or past (Asia/Kolkata) only; reject locked / approved / billed; owned id only; no overlapping entries or over 24h; project/module must belong to the user.
 
-**Style flow:** `login` → `check_ready` / `get_my_task_style` → draft in the user's slang → confirm → `put_timesheet`.
+**Write flow (avoids fetch failed):** `login` → `prepare_timesheet_put` → `put_timesheet` with returned `timesheet_id`. On fetch failed: open health URL to wake the free host, then retry prepare → put once (do not create a duplicate).
+
+**Style flow:** `login` → `check_ready` / `get_my_task_style` → draft in the user's slang → confirm → prepare → put.
 
 ## Live host
 
@@ -49,7 +52,7 @@ The hosted MCP endpoint is **public** (no OAuth / API key on `/mcp`).
 4. Server URL: `https://timesheet-mcp-app.onrender.com/mcp`
 5. Authentication: **No authentication**
 6. Accept warning → create → install plugin.
-7. In chat type `@` → Timesheet → ask it to **login** → open the **login_url** in a browser and sign in there (do not paste the password in chat) → call **check_ready** (or get_my_task_style) → then list projects / put timesheet.
+7. In chat type `@` → Timesheet → ask it to **login** → open the **login_url** in a browser and sign in there (do not paste the password in chat) → **prepare_timesheet_put** → **put_timesheet** with the returned id.
 
 ### After an MCP update
 
@@ -57,7 +60,7 @@ ChatGPT caches the plugin tool list. After a deploy with new tools:
 
 1. **Plugins → Timesheet → Refresh** (or remove and re-add the plugin).
 2. Start a **new chat** and `@Timesheet` again.
-3. Confirm tools like `get_my_task_style`, `mcp_info`, and `check_ready` are available before putting timesheet.
+3. Confirm tools like `prepare_timesheet_put`, `get_my_task_style`, `mcp_info`, and `check_ready` are available before putting timesheet.
 
 ## Cursor remote config
 

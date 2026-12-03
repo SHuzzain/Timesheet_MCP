@@ -19,6 +19,7 @@ export const TOOLS = [
   "mcp_info",
   "check_ready",
   "check_holiday",
+  "prepare_timesheet_put",
   "put_timesheet",
   "update_timesheet",
 ];
@@ -28,20 +29,21 @@ export const REQUIRED_TOOLS = [
   "get_my_task_style",
   "mcp_info",
   "check_ready",
+  "prepare_timesheet_put",
 ];
 
 export const WHATS_NEW = [
-  "Fix put upsert: unwrap timesheetData from get (stops duplicate-date false fails)",
-  "Parse API dates like '2 DECEMBER 2026'; prefer put_timesheet over update by id",
-  "Hour math matches Timesheet UI; total_hours excludes Permission/Leave",
-  "Writes: today/past only; reject locked, approved, billed",
+  "prepare_timesheet_put + put with id — shorter writes to avoid ChatGPT fetch failed",
+  "API client: 45s timeout, retries, clearer fetch-failed cause",
+  "Fix put upsert unwrap timesheetData; parse '2 DECEMBER 2026' dates",
+  "Hour math matches UI; today/past only; reject locked/approved/billed",
 ];
 
 export const REFRESH_INSTRUCTIONS =
   "ChatGPT cached an old tool list. Refresh the Timesheet plugin: Plugins → Timesheet → Refresh (or remove and re-add). Then start a NEW chat and @Timesheet again before putting timesheet.";
 
 export const REFRESH_HINT =
-  "If you cannot call get_my_task_style, mcp_info, or check_ready, ask the user to refresh the Timesheet plugin and open a new chat. Do not put timesheet until those tools are available.";
+  "If you cannot call get_my_task_style, mcp_info, check_ready, or prepare_timesheet_put, ask the user to refresh the Timesheet plugin and open a new chat. Do not put timesheet until those tools are available.";
 
 export function versionPayload() {
   return {

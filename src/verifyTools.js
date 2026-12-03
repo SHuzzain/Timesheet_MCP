@@ -20,6 +20,7 @@ const expected = [
   "mcp_info",
   "check_ready",
   "check_holiday",
+  "prepare_timesheet_put",
   "put_timesheet",
   "update_timesheet",
 ];
