@@ -35,7 +35,7 @@ export const REQUIRED_TOOLS = [
 export const WHATS_NEW = [
   "prepare_timesheet_put + put with id — shorter writes to avoid ChatGPT fetch failed",
   "API client: 45s timeout, retries, clearer fetch-failed cause",
-  "Fix put upsert unwrap timesheetData; parse '2 DECEMBER 2026' dates",
+  "Fix put upsert: correctly read month rows and API display dates",
   "Hour math matches UI; today/past only; reject locked/approved/billed",
 ];
 
