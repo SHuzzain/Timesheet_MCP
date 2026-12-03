@@ -29,13 +29,14 @@ The hosted MCP endpoint is **public** (no OAuth / API key on `/mcp`).
 | `mcp_info` | Server version, tool list, whats_new, refresh instructions |
 | `check_ready` | Preflight after login (session + style + next_step) |
 | `check_holiday` | Weekend / holiday |
-| `prepare_timesheet_put` | Read-only preflight: resolve `timesheet_id`, validate entries (use before put to avoid ChatGPT timeouts) |
-| **`put_timesheet`** | **Create or update a day's timesheet** (preferred). Pass optional `id` from prepare for a faster edit |
-| `update_timesheet` | Deprecated — same guards; prefer `put_timesheet` |
+| `prepare_timesheet_put` | Preflight: resolve `timesheet_id`, validate entries, soft `schedule_warnings` |
+| **`put_timesheet`** | **Upsert a day**, then re-get and return `verified` + mismatches |
+| `update_timesheet_entry` | Patch one row by `entry_index` (safer single-task edit) |
+| `update_timesheet` | Full-day replace by id — prefer `put_timesheet` / `update_timesheet_entry` |
 
-**Write guards (MCP):** today or past (Asia/Kolkata) only; reject locked / approved / billed; owned id only; no overlapping entries or over 24h; project/module must belong to the user.
+**Write guards (MCP):** today or past (Asia/Kolkata) only; reject locked / approved / billed; owned id only; no overlapping entries or over 24h; project/module must belong to the user. Soft `schedule_warnings` for gaps / expected hours.
 
-**Write flow (avoids fetch failed):** `login` → `prepare_timesheet_put` → `put_timesheet` with returned `timesheet_id`. On fetch failed: open health URL to wake the free host, then retry prepare → put once (do not create a duplicate).
+**Write flow:** `login` → `prepare_timesheet_put` → `put_timesheet` (optional id). Trust the day only when `verified: true`. Single-task tweak: `update_timesheet_entry`. On fetch failed: wake health URL, retry prepare → put once (no duplicate create).
 
 **Style flow:** `login` → `check_ready` / `get_my_task_style` → draft in the user's slang → confirm → prepare → put.
 
@@ -60,7 +61,7 @@ ChatGPT caches the plugin tool list. After a deploy with new tools:
 
 1. **Plugins → Timesheet → Refresh** (or remove and re-add the plugin).
 2. Start a **new chat** and `@Timesheet` again.
-3. Confirm tools like `prepare_timesheet_put`, `get_my_task_style`, `mcp_info`, and `check_ready` are available before putting timesheet.
+3. Confirm tools like `prepare_timesheet_put`, `update_timesheet_entry`, `get_my_task_style`, `mcp_info`, and `check_ready` are available before putting timesheet.
 
 ## Cursor remote config
 

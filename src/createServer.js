@@ -10,19 +10,17 @@ import {
 } from "./session.js";
 import dayjs from "dayjs";
 import {
-  assertDateNotFuture,
-  assertSaneTimesheetEntries,
-  assertWritableTimesheetRow,
-  buildTimesheetPayload,
   detectFormalAiProse,
   extractRecentTasks,
-  findTimesheetById,
-  findTimesheetForDate,
-  monthNameFromDate,
   normalizeTimesheetRows,
   summarizeTaskStyle,
-  yearFromDate,
 } from "./timesheetHelpers.js";
+import {
+  patchTimesheetEntry,
+  prepareTimesheetDay,
+  putTimesheetDay,
+  requireOwnedWritableRow,
+} from "./timesheetWrite.js";
 import {
   REFRESH_HINT,
   VERSION,
@@ -114,90 +112,39 @@ function withLoginMeta(body, sessionToken, extraMeta = {}) {
   );
 }
 
-/**
- * Load caller's month sheet and require a writable row they own (blocks IDOR by id).
- */
-async function requireOwnedUnlockedTimesheet({ user_id, id, date }) {
-  const month = monthNameFromDate(date);
-  const year = yearFromDate(date);
-  const payload = await apiPost("/api/timesheet/get", {
-    user_id,
-    month,
-    year,
-  });
-  const rows = normalizeTimesheetRows(payload?.result);
-  let row = findTimesheetById(rows, id);
-  if (!row?.id) {
-    const byDate = findTimesheetForDate(rows, date);
-    if (byDate?.id) {
-      throw new Error(
-        `Timesheet id ${id} was not found for ${date}. That date's id is ${byDate.id}. Prefer put_timesheet (upsert by date) instead of update_timesheet.`,
-      );
-    }
-    const ids = rows
-      .map((r) => r?.id)
-      .filter(Boolean)
-      .slice(0, 20);
-    throw new Error(
-      `Timesheet id ${id} not found for ${month} ${year}. Available ids: ${ids.join(", ") || "none"}. Prefer put_timesheet.`,
-    );
-  }
-  return assertWritableTimesheetRow(row, { user_id, id, date });
-}
-
-function flattenModules(modulesPayload) {
-  if (Array.isArray(modulesPayload)) return modulesPayload;
-  return [
-    ...(modulesPayload?.mainModules || []),
-    ...(modulesPayload?.draftModules || []),
-  ];
-}
-
-/** Ensure each entry.project_id / module_id is on this user's lists. */
-async function assertEntriesBelongToUser(session, entries = []) {
-  const projectsPayload = await apiPost("/api/project/userProject", {
-    id: session.user_id,
-    userRoleID: session.userRoleID,
-  });
-  if (!projectsPayload?.success) {
-    throw new Error(projectsPayload?.message || "Failed to verify projects");
-  }
-  const allowedProjects = new Set(
-    (projectsPayload.result || []).map((p) => Number(p.value)),
+function putSuccessPayload(result) {
+  const { action, payload, timesheet_id, body, schedule_warnings, verification } =
+    result;
+  const style_warning = detectFormalAiProse(
+    (body.timesheet_data || []).map((e) => e.task),
   );
-  const moduleCache = new Map();
-
-  for (const entry of entries) {
-    const project_id = Number(entry.project_id);
-    const module_id = Number(entry.module_id);
-    if (!allowedProjects.has(project_id)) {
-      throw new Error(
-        `project_id ${project_id} is not assigned to this user. Call list_my_projects.`,
-      );
-    }
-    if (!moduleCache.has(project_id)) {
-      const modPayload = await apiPost("/api/module/userModule", {
-        id: session.user_id,
-        userRoleID: session.userRoleID,
-        project_id,
-      });
-      if (!modPayload?.success) {
-        throw new Error(
-          modPayload?.message || `Failed to verify modules for project ${project_id}`,
-        );
-      }
-      const mods = flattenModules(modPayload.result).map((m) => ({
-        module_id: Number(m.value),
-        module_name: m.label || m.title,
-      }));
-      moduleCache.set(project_id, new Set(mods.map((m) => m.module_id)));
-    }
-    if (!moduleCache.get(project_id).has(module_id)) {
-      throw new Error(
-        `module_id ${module_id} is not valid for project ${project_id}. Call list_my_modules.`,
-      );
-    }
-  }
+  return {
+    success: true,
+    action,
+    message:
+      payload.message ||
+      (action === "updated" ? "Timesheet updated" : "Timesheet created"),
+    timesheet_id,
+    verified: Boolean(verification?.verified),
+    verification,
+    schedule_warnings: schedule_warnings?.length ? schedule_warnings : undefined,
+    request: {
+      date: body.date,
+      month: body.month,
+      year: body.year,
+      total_hours: body.total_hours,
+      entries: body.timesheet_data.map((e) => ({
+        project_id: e.project_id,
+        module_id: e.module_id,
+        task: e.task,
+        individual_hours: e.individual_hours,
+      })),
+    },
+    result: payload.result,
+    style_reminder: STYLE_REMINDER,
+    ...(style_warning ? { style_warning } : {}),
+    server_version: VERSION,
+  };
 }
 
 async function loadTaskStyleForUser(session, monthsBack = 3) {
@@ -236,8 +183,8 @@ export function createTimesheetServer() {
         "NEVER ask the user to type a Timesheet password in chat. Call login with no args; show login_url; pass session_token on every later tool.",
         "VERSION / REFRESH: After login, call check_ready or get_my_task_style. If those tools are missing, ask the user to Refresh the Timesheet plugin and start a NEW chat.",
         "TASK WORDING: Call get_my_task_style before drafting; match THIS user's examples; show draft before put.",
-        "WRITE FLOW (avoid timeouts): prepare_timesheet_put → then put_timesheet with the returned timesheet_id when present. Prefer put_timesheet over update_timesheet.",
-        "On fetch failed / timeout: wake the MCP (health), retry prepare then put once with id — do not create a second row.",
+        "WRITE FLOW: prepare_timesheet_put → put_timesheet (optional id). Prefer put over update_timesheet. For one task change use update_timesheet_entry.",
+        "Trust verified=true from put only after save verification. On fetch failed: wake health URL, retry prepare then put once — no duplicate create.",
         "DATES: Only today (Asia/Kolkata) or past. Do not put locked, approved, or billed days.",
       ].join(" "),
     },
@@ -598,7 +545,7 @@ export function createTimesheetServer() {
     "prepare_timesheet_put",
     {
       description:
-        "Read-only preflight before put: validates date/entries, resolves timesheet_id for that day, checks locked/approved/billed. Then call put_timesheet with the returned timesheet_id to keep the write short.",
+        "Read-only preflight: validates entries, gap/expected-hour warnings, resolves timesheet_id, checks locked/approved/billed. Then put_timesheet.",
       inputSchema: {
         session_token: sessionTokenField,
         date: z.string().describe("Work date YYYY-MM-DD (today or past)"),
@@ -609,46 +556,24 @@ export function createTimesheetServer() {
         type: z
           .enum(["working", "semiWorking", "leave", "weekend", "publicHoliday"])
           .default("working"),
+        expected_hours: z
+          .number()
+          .optional()
+          .describe("Optional expected day total; soft warning if mismatch"),
       },
       annotations: READ_ONLY,
       _meta: PUBLIC_META,
     },
-    async ({ session_token, date, entries, type }, extra) => {
+    async ({ session_token, date, entries, type, expected_hours }, extra) => {
       try {
         const session = await ensureSession({ session_token, extra });
-        assertDateNotFuture(date);
-        await assertEntriesBelongToUser(session, entries);
-        const body = buildTimesheetPayload({
-          user_id: session.user_id,
-          userRoleID: session.userRoleID,
-          date,
-          entries,
-          type,
-        });
-        assertSaneTimesheetEntries(body.timesheet_data);
-
-        const existingPayload = await apiPost("/api/timesheet/get", {
-          user_id: session.user_id,
-          month: body.month,
-          year: body.year,
-        });
-        const monthRows = normalizeTimesheetRows(existingPayload?.result);
-        const existing = findTimesheetForDate(monthRows, body.date);
-
-        let writable = true;
-        let block_reason = null;
-        if (existing?.id) {
-          try {
-            assertWritableTimesheetRow(existing, {
-              user_id: session.user_id,
-              id: existing.id,
-              date: body.date,
-            });
-          } catch (error) {
-            writable = false;
-            block_reason = error.message;
-          }
-        }
+        const { body, existing, writable, block_reason, schedule_warnings } =
+          await prepareTimesheetDay(session, {
+            date,
+            entries,
+            type,
+            expected_hours,
+          });
 
         return ok({
           success: true,
@@ -660,6 +585,7 @@ export function createTimesheetServer() {
           writable,
           block_reason,
           total_hours: body.total_hours,
+          schedule_warnings,
           entry_preview: body.timesheet_data.map((e) => ({
             project_id: e.project_id,
             module_id: e.module_id,
@@ -670,8 +596,8 @@ export function createTimesheetServer() {
           next_step: !writable
             ? "Do not put — see block_reason."
             : existing?.id
-              ? `Call put_timesheet with id=${existing.id}, same date/entries (skips project re-check for a faster edit).`
-              : "Call put_timesheet with same date/entries to create (omit id).",
+              ? `Call put_timesheet with id=${existing.id} and the same date/entries.`
+              : "Call put_timesheet with the same date/entries to create (omit id).",
           server_version: VERSION,
         });
       } catch (error) {
@@ -684,7 +610,7 @@ export function createTimesheetServer() {
     "put_timesheet",
     {
       description:
-        "Create or update one day's timesheet (upsert). Pass optional id from prepare_timesheet_put/get_my_timesheet for a faster edit. Date must be today or past.",
+        "Create or update one day's timesheet (upsert), then re-read to verify. Pass optional id from prepare. Date must be today or past.",
       inputSchema: {
         session_token: sessionTokenField,
         date: z.string().describe("Work date YYYY-MM-DD (today or past)"),
@@ -699,145 +625,104 @@ export function createTimesheetServer() {
         id: z
           .number()
           .optional()
-          .describe(
-            "Existing timesheet id from prepare_timesheet_put or get_my_timesheet — forces edit path",
-          ),
+          .describe("Existing timesheet id from prepare_timesheet_put"),
+        expected_hours: z
+          .number()
+          .optional()
+          .describe("Optional expected day total; soft warning if mismatch"),
       },
       annotations: WRITE,
       _meta: PUBLIC_META,
     },
-    async ({ session_token, date, entries, type, id }, extra) => {
+    async (
+      { session_token, date, entries, type, id, expected_hours },
+      extra,
+    ) => {
       try {
         const session = await ensureSession({ session_token, extra });
-        assertDateNotFuture(date);
-
-        // When id is known (after prepare), skip membership round-trips to beat ChatGPT timeouts.
-        if (id == null) {
-          await assertEntriesBelongToUser(session, entries);
-        }
-
-        const body = buildTimesheetPayload({
-          user_id: session.user_id,
-          userRoleID: session.userRoleID,
+        const result = await putTimesheetDay(session, {
           date,
           entries,
           type,
+          id,
+          expected_hours,
         });
-        assertSaneTimesheetEntries(body.timesheet_data);
+        return ok(putSuccessPayload(result));
+      } catch (error) {
+        return fail(error);
+      }
+    },
+  );
 
-        const existingPayload = await apiPost("/api/timesheet/get", {
-          user_id: session.user_id,
-          month: body.month,
-          year: body.year,
-        });
-        const monthRows = normalizeTimesheetRows(existingPayload?.result);
-        let existing =
-          id != null
-            ? findTimesheetById(monthRows, id)
-            : findTimesheetForDate(monthRows, body.date);
-
-        if (id != null && !existing?.id) {
-          const byDate = findTimesheetForDate(monthRows, body.date);
-          throw new Error(
-            byDate?.id
-              ? `id ${id} not found for ${body.date}; that date's id is ${byDate.id}. Retry put with id=${byDate.id}.`
-              : `id ${id} not found for ${body.month} ${body.year}. Call prepare_timesheet_put first.`,
-          );
-        }
-
-        if (existing?.id) {
-          assertWritableTimesheetRow(existing, {
-            user_id: session.user_id,
-            id: existing.id,
-            date: body.date,
-          });
-        }
-
-        let action = "created";
-        let payload;
-        if (existing?.id) {
-          action = "updated";
-          body.id = existing.id;
-          payload = await apiPost("/api/timesheet/edit", body);
-          if (!payload?.success) {
-            throw Object.assign(
-              new Error(payload?.message || "Update failed"),
-              { payload },
-            );
-          }
-        } else {
-          payload = await apiPost("/api/timesheet/create", body);
-          if (!payload?.success) {
-            const msg = String(payload?.message || "");
-            if (/already exist/i.test(msg)) {
-              const again = await apiPost("/api/timesheet/get", {
-                user_id: session.user_id,
-                month: body.month,
-                year: body.year,
-              });
-              const againRows = normalizeTimesheetRows(again?.result);
-              existing = findTimesheetForDate(againRows, body.date);
-              if (!existing?.id) {
-                const sample = againRows.slice(0, 10).map((r) => ({
-                  id: r?.id,
-                  date: r?.date,
-                }));
-                throw Object.assign(
-                  new Error(
-                    `Timesheet already exists for ${body.date} but id lookup failed. Sample rows: ${JSON.stringify(sample)}. Retry prepare_timesheet_put then put with timesheet_id.`,
-                  ),
-                  { payload },
-                );
-              }
-              assertWritableTimesheetRow(existing, {
-                user_id: session.user_id,
-                date: body.date,
-              });
-              action = "updated";
-              body.id = existing.id;
-              payload = await apiPost("/api/timesheet/edit", body);
-              if (!payload?.success) {
-                throw Object.assign(
-                  new Error(payload?.message || "Update failed"),
-                  { payload },
-                );
-              }
-            } else {
-              throw Object.assign(
-                new Error(payload?.message || "Create failed"),
-                { payload },
-              );
-            }
-          }
-        }
-
-        const style_warning = detectFormalAiProse(
-          (entries || []).map((e) => e.task),
-        );
-
-        return ok({
-          success: true,
-          action,
-          message:
-            payload.message ||
-            (action === "updated" ? "Timesheet updated" : "Timesheet created"),
-          timesheet_id: body.id || payload.result?.id,
-          request: {
-            date: body.date,
-            month: body.month,
-            year: body.year,
-            total_hours: body.total_hours,
-            entries: body.timesheet_data.map((e) => ({
-              project_id: e.project_id,
-              module_id: e.module_id,
-              task: e.task,
-              individual_hours: e.individual_hours,
-            })),
+  server.registerTool(
+    "update_timesheet_entry",
+    {
+      description:
+        "Patch a single log row by entry_index (0-based) on an existing day, then save and verify. Safer than replacing the whole day.",
+      inputSchema: {
+        session_token: sessionTokenField,
+        date: z.string().describe("Work date YYYY-MM-DD"),
+        entry_index: z
+          .number()
+          .int()
+          .min(0)
+          .describe("0-based index in that day's timesheet_data"),
+        id: z.number().optional().describe("Optional timesheet id"),
+        task: z.string().optional(),
+        start_time: z.string().optional(),
+        end_time: z.string().optional(),
+        project_id: z.number().optional(),
+        module_id: z.number().optional(),
+        project_name: z.string().optional(),
+        module_name: z.string().optional(),
+        billable: z.boolean().optional(),
+        consider_bill: z.enum(["bill", "nonbill"]).optional(),
+        expected_hours: z.number().optional(),
+      },
+      annotations: WRITE,
+      _meta: PUBLIC_META,
+    },
+    async (
+      {
+        session_token,
+        date,
+        entry_index,
+        id,
+        task,
+        start_time,
+        end_time,
+        project_id,
+        module_id,
+        project_name,
+        module_name,
+        billable,
+        consider_bill,
+        expected_hours,
+      },
+      extra,
+    ) => {
+      try {
+        const session = await ensureSession({ session_token, extra });
+        const result = await patchTimesheetEntry(session, {
+          date,
+          entry_index,
+          id,
+          expected_hours,
+          patch: {
+            task,
+            start_time,
+            end_time,
+            project_id,
+            module_id,
+            project_name,
+            module_name,
+            billable,
+            consider_bill,
           },
-          result: payload.result,
-          style_reminder: STYLE_REMINDER,
-          ...(style_warning ? { style_warning } : {}),
-          server_version: VERSION,
+        });
+        return ok({
+          ...putSuccessPayload(result),
+          patched_entry_index: entry_index,
         });
       } catch (error) {
         return fail(error);
@@ -849,55 +734,32 @@ export function createTimesheetServer() {
     "update_timesheet",
     {
       description:
-        "Update an existing timesheet by id. Prefer put_timesheet for most cases. Requires session_token, matching date, and an id from get_my_timesheet.",
+        "Full-day replace by id. Prefer put_timesheet or update_timesheet_entry for single-task edits.",
       inputSchema: {
         session_token: sessionTokenField,
-        id: z.number().describe("Existing timesheet row id from get_my_timesheet"),
+        id: z.number().describe("Existing timesheet row id"),
         date: z.string().describe("Work date YYYY-MM-DD matching that id"),
         entries: z.array(entrySchema).min(1).describe("Full replacement log rows"),
         type: z
           .enum(["working", "semiWorking", "leave", "weekend", "publicHoliday"])
           .default("working"),
+        expected_hours: z.number().optional(),
       },
       annotations: WRITE,
       _meta: PUBLIC_META,
     },
-    async ({ session_token, id, date, entries, type }, extra) => {
+    async ({ session_token, id, date, entries, type, expected_hours }, extra) => {
       try {
         const session = await ensureSession({ session_token, extra });
-        assertDateNotFuture(date);
-        await assertEntriesBelongToUser(session, entries);
-        const owned = await requireOwnedUnlockedTimesheet({
-          user_id: session.user_id,
-          id,
-          date,
-        });
-        const body = buildTimesheetPayload({
-          user_id: session.user_id,
-          userRoleID: session.userRoleID,
+        await requireOwnedWritableRow(session, { id, date });
+        const result = await putTimesheetDay(session, {
           date,
           entries,
           type,
-          id: owned.id,
+          id,
+          expected_hours,
         });
-        assertSaneTimesheetEntries(body.timesheet_data);
-        const payload = await apiPost("/api/timesheet/edit", body);
-        if (!payload?.success) {
-          throw Object.assign(new Error(payload?.message || "Update failed"), {
-            payload,
-          });
-        }
-        const style_warning = detectFormalAiProse(
-          (entries || []).map((e) => e.task),
-        );
-        return ok({
-          success: true,
-          message: payload.message || "Timesheet updated",
-          result: payload.result,
-          style_reminder: STYLE_REMINDER,
-          ...(style_warning ? { style_warning } : {}),
-          server_version: VERSION,
-        });
+        return ok(putSuccessPayload(result));
       } catch (error) {
         return fail(error);
       }

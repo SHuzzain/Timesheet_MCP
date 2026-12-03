@@ -21,6 +21,7 @@ export const TOOLS = [
   "check_holiday",
   "prepare_timesheet_put",
   "put_timesheet",
+  "update_timesheet_entry",
   "update_timesheet",
 ];
 
@@ -30,13 +31,14 @@ export const REQUIRED_TOOLS = [
   "mcp_info",
   "check_ready",
   "prepare_timesheet_put",
+  "update_timesheet_entry",
 ];
 
 export const WHATS_NEW = [
-  "prepare_timesheet_put + put with id — shorter writes to avoid ChatGPT fetch failed",
-  "API client: 45s timeout, retries, clearer fetch-failed cause",
-  "Fix put upsert: correctly read month rows and API display dates",
-  "Hour math matches UI; today/past only; reject locked/approved/billed",
+  "put_timesheet re-reads the day and returns verified + mismatches",
+  "schedule_warnings on prepare/put (gaps, overlaps soft hint, expected_hours)",
+  "update_timesheet_entry — patch one row by index without rewriting the day",
+  "Write logic extracted; membership always checked on put",
 ];
 
 export const REFRESH_INSTRUCTIONS =

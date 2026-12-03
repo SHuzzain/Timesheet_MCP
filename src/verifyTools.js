@@ -22,6 +22,7 @@ const expected = [
   "check_holiday",
   "prepare_timesheet_put",
   "put_timesheet",
+  "update_timesheet_entry",
   "update_timesheet",
 ];
 

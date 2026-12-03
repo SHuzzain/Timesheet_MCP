@@ -371,6 +371,152 @@ export function assertSaneTimesheetEntries(timesheetData = []) {
   return total;
 }
 
+function hmInTz(iso) {
+  return dayjs(iso).tz(TZ).format("HH:mm");
+}
+
+/** Rebuild agent-style entry fields from a stored timesheet_data row. */
+export function entryFromStored(row) {
+  return {
+    project_id: Number(row.project_id),
+    module_id: Number(row.module_id),
+    project_name: row.project_name ?? undefined,
+    module_name: row.module_name ?? undefined,
+    task: String(row.task || "").trim(),
+    start_time: hmInTz(row.time_spent?.[0]),
+    end_time: hmInTz(row.time_spent?.[1]),
+    billable: Boolean(row.billable),
+    consider_bill: row.consider_bill === "nonbill" ? "nonbill" : "bill",
+  };
+}
+
+/**
+ * Soft warnings: gaps between sorted intervals, optional expected_hours mismatch.
+ * Does not block save.
+ */
+export function collectScheduleWarnings(
+  timesheetData = [],
+  { expected_hours, minGapMinutes = 1 } = {},
+) {
+  const warnings = [];
+  const intervals = [];
+  for (const row of timesheetData) {
+    const a = dayjs(row?.time_spent?.[0]).valueOf();
+    const b = dayjs(row?.time_spent?.[1]).valueOf();
+    if (!(b > a)) continue;
+    intervals.push({
+      task: String(row.task || "").trim(),
+      a,
+      b,
+      start: hmInTz(row.time_spent[0]),
+      end: hmInTz(row.time_spent[1]),
+    });
+  }
+  intervals.sort((x, y) => x.a - y.a);
+  for (let i = 1; i < intervals.length; i++) {
+    const gapMin = (intervals[i].a - intervals[i - 1].b) / 60000;
+    if (gapMin >= minGapMinutes) {
+      warnings.push({
+        type: "gap",
+        minutes: Number(gapMin.toFixed(1)),
+        message: `Gap of ${gapMin.toFixed(0)} min between "${intervals[i - 1].task}" (ends ${intervals[i - 1].end}) and "${intervals[i].task}" (starts ${intervals[i].start}).`,
+      });
+    }
+  }
+
+  const total = sumTotalHours(timesheetData);
+  if (expected_hours != null && Number.isFinite(Number(expected_hours))) {
+    const expected = Number(expected_hours);
+    const delta = Number((total - expected).toFixed(2));
+    if (Math.abs(delta) >= 0.25) {
+      warnings.push({
+        type: "expected_hours",
+        total_hours: total,
+        expected_hours: expected,
+        delta,
+        message: `Logged total ${total}h vs expected ${expected}h (delta ${delta > 0 ? "+" : ""}${delta}).`,
+      });
+    }
+  }
+  return warnings;
+}
+
+function normTask(t) {
+  return String(t || "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+}
+
+/**
+ * Compare requested timesheet_data to what is stored after save.
+ */
+export function compareTimesheetEntries(requested = [], saved = []) {
+  const req = (requested || []).map((r) => ({
+    project_id: Number(r.project_id),
+    module_id: Number(r.module_id),
+    task: normTask(r.task),
+    start: hmInTz(r.time_spent?.[0]),
+    end: hmInTz(r.time_spent?.[1]),
+    individual_hours: Number(r.individual_hours),
+  }));
+  const got = (saved || []).map((r) => ({
+    project_id: Number(r.project_id),
+    module_id: Number(r.module_id),
+    task: normTask(r.task),
+    start: hmInTz(r.time_spent?.[0]),
+    end: hmInTz(r.time_spent?.[1]),
+    individual_hours: Number(r.individual_hours),
+  }));
+
+  const mismatches = [];
+  if (req.length !== got.length) {
+    mismatches.push({
+      type: "count",
+      message: `Entry count mismatch: requested ${req.length}, saved ${got.length}.`,
+    });
+  }
+  const n = Math.max(req.length, got.length);
+  for (let i = 0; i < n; i++) {
+    const a = req[i];
+    const b = got[i];
+    if (!a || !b) {
+      mismatches.push({
+        type: "missing_row",
+        index: i,
+        message: !a ? `Extra saved row at index ${i}` : `Missing saved row at index ${i}`,
+      });
+      continue;
+    }
+    const fields = [];
+    if (a.project_id !== b.project_id) fields.push("project_id");
+    if (a.module_id !== b.module_id) fields.push("module_id");
+    if (a.task !== b.task) fields.push("task");
+    if (a.start !== b.start) fields.push("start_time");
+    if (a.end !== b.end) fields.push("end_time");
+    if (Number(a.individual_hours) !== Number(b.individual_hours)) {
+      fields.push("individual_hours");
+    }
+    if (fields.length) {
+      mismatches.push({
+        type: "fields",
+        index: i,
+        fields,
+        requested: a,
+        saved: b,
+        message: `Row ${i} differs on ${fields.join(", ")}.`,
+      });
+    }
+  }
+
+  return {
+    verified: mismatches.length === 0,
+    mismatches,
+    requested_count: req.length,
+    saved_count: got.length,
+  };
+}
+
 /**
  * /api/timesheet/get returns result as:
  *   { timesheetData: [...], timesheet_details, monthReport }
