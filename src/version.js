@@ -31,10 +31,10 @@ export const REQUIRED_TOOLS = [
 ];
 
 export const WHATS_NEW = [
-  "Fix date match for India TZ (stops false 'Timesheet not found' on update)",
+  "Fix put upsert: unwrap timesheetData from get (stops duplicate-date false fails)",
+  "Parse API dates like '2 DECEMBER 2026'; prefer put_timesheet over update by id",
   "Hour math matches Timesheet UI; total_hours excludes Permission/Leave",
   "Writes: today/past only; reject locked, approved, billed",
-  "Prefer put_timesheet; softer tool text for ChatGPT approval UI",
 ];
 
 export const REFRESH_INSTRUCTIONS =

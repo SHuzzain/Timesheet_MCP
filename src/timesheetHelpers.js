@@ -151,6 +151,17 @@ export function combineDateAndTime(dateStr, timeHm, { nextDay = false } = {}) {
 export function calendarDateInTz(value) {
   const raw = String(value ?? "").trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+
+  // API getTimeSheet formats dates as "2 DECEMBER 2026"
+  const apiLabel = dayjs(
+    raw,
+    ["D MMMM YYYY", "DD MMMM YYYY", "D MMM YYYY", "DD MMM YYYY"],
+    true,
+  );
+  if (apiLabel.isValid()) {
+    return apiLabel.format("YYYY-MM-DD");
+  }
+
   const parsed = dayjs(value);
   if (!parsed.isValid()) {
     throw new Error(`Invalid date "${value}". Use YYYY-MM-DD.`);
@@ -361,11 +372,24 @@ export function assertSaneTimesheetEntries(timesheetData = []) {
 }
 
 /**
+ * /api/timesheet/get returns result as:
+ *   { timesheetData: [...], timesheet_details, monthReport }
+ * Older shapes may be a bare array. Always normalize to the row list.
+ */
+export function normalizeTimesheetRows(result) {
+  if (Array.isArray(result)) return result;
+  if (Array.isArray(result?.timesheetData)) return result.timesheetData;
+  if (Array.isArray(result?.timesheet)) return result.timesheet;
+  if (Array.isArray(result?.data)) return result.data;
+  return [];
+}
+
+/**
  * Find an existing timesheet row id for a calendar date in a /get result list.
  */
 export function findTimesheetForDate(rows, dateStr) {
   const target = calendarDateInTz(dateStr);
-  const list = Array.isArray(rows) ? rows : [];
+  const list = normalizeTimesheetRows(rows);
   return (
     list.find((row) => calendarDateInTz(row.date) === target) || null
   );
@@ -374,7 +398,7 @@ export function findTimesheetForDate(rows, dateStr) {
 export function findTimesheetById(rows, id) {
   const want = Number(id);
   if (!Number.isFinite(want)) return null;
-  const list = Array.isArray(rows) ? rows : [];
+  const list = normalizeTimesheetRows(rows);
   return list.find((row) => Number(row.id) === want) || null;
 }
 

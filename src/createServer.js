@@ -19,6 +19,7 @@ import {
   findTimesheetById,
   findTimesheetForDate,
   monthNameFromDate,
+  normalizeTimesheetRows,
   summarizeTaskStyle,
   yearFromDate,
 } from "./timesheetHelpers.js";
@@ -124,7 +125,7 @@ async function requireOwnedUnlockedTimesheet({ user_id, id, date }) {
     month,
     year,
   });
-  const rows = payload?.result;
+  const rows = normalizeTimesheetRows(payload?.result);
   let row = findTimesheetById(rows, id);
   if (!row?.id) {
     const byDate = findTimesheetForDate(rows, date);
@@ -133,7 +134,7 @@ async function requireOwnedUnlockedTimesheet({ user_id, id, date }) {
         `Timesheet id ${id} was not found for ${date}. That date's id is ${byDate.id}. Prefer put_timesheet (upsert by date) instead of update_timesheet.`,
       );
     }
-    const ids = (Array.isArray(rows) ? rows : [])
+    const ids = rows
       .map((r) => r?.id)
       .filter(Boolean)
       .slice(0, 20);
@@ -212,8 +213,8 @@ async function loadTaskStyleForUser(session, monthsBack = 3) {
       month,
       year,
     });
-    if (payload?.success && Array.isArray(payload.result)) {
-      allRows.push(...payload.result);
+    if (payload?.success) {
+      allRows.push(...normalizeTimesheetRows(payload.result));
     }
   }
   const recent_tasks = extractRecentTasks(allRows, { limit: 40 });
@@ -506,7 +507,16 @@ export function createTimesheetServer() {
         if (!payload?.success) {
           throw new Error(payload?.message || "Failed to get timesheet");
         }
-        return ok({ success: true, month, year, data: payload.result });
+        const rows = normalizeTimesheetRows(payload.result);
+        return ok({
+          success: true,
+          month,
+          year,
+          count: rows.length,
+          timesheet: rows,
+          // Keep raw envelope for debugging (timesheet_details / monthReport).
+          data: payload.result,
+        });
       } catch (error) {
         return fail(error);
       }
@@ -625,10 +635,8 @@ export function createTimesheetServer() {
           month: body.month,
           year: body.year,
         });
-        const existing = findTimesheetForDate(
-          existingPayload?.result,
-          body.date,
-        );
+        const monthRows = normalizeTimesheetRows(existingPayload?.result);
+        let existing = findTimesheetForDate(monthRows, body.date);
 
         if (existing?.id) {
           assertWritableTimesheetRow(existing, {
@@ -653,7 +661,7 @@ export function createTimesheetServer() {
         } else {
           payload = await apiPost("/api/timesheet/create", body);
           if (!payload?.success) {
-            // Race: created between get and create — retry as update
+            // Race / missed lookup: create said exists — resolve id and edit.
             const msg = String(payload?.message || "");
             if (/already exist/i.test(msg)) {
               const again = await apiPost("/api/timesheet/get", {
@@ -661,21 +669,26 @@ export function createTimesheetServer() {
                 month: body.month,
                 year: body.year,
               });
-              const found = findTimesheetForDate(again?.result, body.date);
-              if (!found?.id) {
+              const againRows = normalizeTimesheetRows(again?.result);
+              existing = findTimesheetForDate(againRows, body.date);
+              if (!existing?.id) {
+                const sample = againRows.slice(0, 10).map((r) => ({
+                  id: r?.id,
+                  date: r?.date,
+                }));
                 throw Object.assign(
                   new Error(
-                    `Timesheet already exists for ${body.date} but could not resolve its id after create conflict. Call get_my_timesheet for ${body.month} ${body.year}, then put_timesheet again.`,
+                    `Timesheet already exists for ${body.date} but id lookup failed. Sample rows: ${JSON.stringify(sample)}. Retry put_timesheet.`,
                   ),
                   { payload },
                 );
               }
-              const row = assertWritableTimesheetRow(found, {
+              assertWritableTimesheetRow(existing, {
                 user_id: session.user_id,
                 date: body.date,
               });
               action = "updated";
-              body.id = row.id;
+              body.id = existing.id;
               payload = await apiPost("/api/timesheet/edit", body);
               if (!payload?.success) {
                 throw Object.assign(
