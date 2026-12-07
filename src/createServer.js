@@ -64,12 +64,14 @@ const entrySchema = z.object({
   billable: z
     .boolean()
     .optional()
-    .describe("Whether this row is billable (default false)"),
+    .describe(
+      "Client-billable flag (default false). Does NOT remove hours from day TOTAL — Break/lunch stays in total_hours",
+    ),
   consider_bill: z
     .enum(["bill", "nonbill"])
     .optional()
     .describe(
-      "bill or nonbill. Permission(2)/Leave(3) default to nonbill and are excluded from total_hours like the UI",
+      "Counts toward day TOTAL when bill. Break/lunch = bill. Only Permission(2)/Leave(3) default to nonbill",
     ),
 });
 

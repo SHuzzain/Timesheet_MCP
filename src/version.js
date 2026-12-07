@@ -35,9 +35,9 @@ export const REQUIRED_TOOLS = [
 ];
 
 export const WHATS_NEW = [
+  "Break/lunch counts in total_hours (billable:false no longer drops it)",
   "put_timesheet re-reads the day and returns verified + mismatches",
-  "schedule_warnings on prepare/put (gaps, overlaps soft hint, expected_hours)",
-  "update_timesheet_entry — patch one row by index without rewriting the day",
+  "schedule_warnings on prepare/put; update_timesheet_entry for single-row patch",
   "Write logic extracted; membership always checked on put",
 ];
 

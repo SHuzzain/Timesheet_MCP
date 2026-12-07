@@ -16,7 +16,10 @@ const TZ = process.env.TIMESHEET_TZ || "Asia/Kolkata";
  */
 const ONE_BY_SIXTY = 0.0166666666666667;
 
-/** Special projects: Permission(2) & Leave(3) → consider_bill nonbill in the UI. */
+/**
+ * Only Permission(2) & Leave(3) are excluded from day TOTAL (UI consider_bill nonbill).
+ * Break(1) / lunch counts toward total_hours even when billable is false.
+ */
 const NONBILL_PROJECT_IDS = new Set([2, 3]);
 
 /**
@@ -49,12 +52,15 @@ export function hoursBetween(start, end) {
 }
 
 export function defaultConsiderBill(entry) {
+  const projectId = Number(entry?.project_id);
+  // Permission / Leave never count toward day TOTAL.
+  if (NONBILL_PROJECT_IDS.has(projectId)) return "nonbill";
+  // Break (1) / lunch always counts — even if agent sets billable:false or nonbill.
+  if (projectId === 1) return "bill";
   if (entry?.consider_bill === "bill" || entry?.consider_bill === "nonbill") {
     return entry.consider_bill;
   }
-  const projectId = Number(entry?.project_id);
-  if (NONBILL_PROJECT_IDS.has(projectId)) return "nonbill";
-  if (entry?.billable === false) return "nonbill";
+  // Do NOT map billable:false → nonbill. billable = client billing only.
   return "bill";
 }
 
