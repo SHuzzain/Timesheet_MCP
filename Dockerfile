@@ -8,6 +8,7 @@ COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --prod --frozen-lockfile
 
 COPY src ./src
+COPY public ./public
 
 ENV NODE_ENV=production
 ENV PORT=8080

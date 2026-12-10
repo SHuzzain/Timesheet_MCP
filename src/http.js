@@ -9,6 +9,8 @@
  * Endpoint: POST|GET|DELETE /mcp
  */
 import { randomUUID } from "node:crypto";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import express from "express";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
@@ -32,6 +34,7 @@ import {
 
 const PORT = Number(process.env.PORT) || 8080;
 const PUBLIC_BASE_URL = config.publicBaseUrl;
+const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
 
 const IDLE_MS = 30 * 60 * 1000;
 const MAX_SESSIONS = 200;
@@ -61,6 +64,7 @@ setInterval(() => {
 
 const app = createMcpExpressApp({ host: "0.0.0.0" });
 app.use(express.urlencoded({ extended: false }));
+app.use(express.static(PUBLIC_DIR));
 
 app.use((req, res, next) => {
   res.setHeader("Access-Control-Allow-Origin", "*");

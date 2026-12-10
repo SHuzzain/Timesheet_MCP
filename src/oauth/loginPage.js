@@ -8,8 +8,6 @@ export function renderLoginPage({
   success = false,
   tip = null,
 } = {}) {
-  const coffee = renderCoffeeTip(tip);
-
   if (success) {
     return layout({
       title: "Signed in — Timesheet MCP",
@@ -19,7 +17,7 @@ export function renderLoginPage({
           <h1>You're in</h1>
           <p class="lede">Close this tab and return to ChatGPT. Ask it to list projects or put today's timesheet — it already has your session.</p>
           <div class="pulse" aria-hidden="true"></div>
-          ${coffee}
+          ${renderCoffeeTip(tip)}
         </div>
       `,
     });
@@ -50,8 +48,8 @@ export function renderLoginPage({
       <div class="shell">
         <aside class="story" aria-hidden="true">
           <p class="brand">Timesheet</p>
-          <h1>Log hours.<br/>Not passwords<br/>in chat.</h1>
-          <p class="lede">Sign in here so ChatGPT can put your day without ever seeing your password.</p>
+          <h1>Your day,<br/>one prompt<br/>away.</h1>
+          <p class="lede">Sign in once, then ask ChatGPT to list projects or put today's timesheet.</p>
           <ul class="ticks">
             <li>Browser-only credentials</li>
             <li>Session stays with the MCP</li>
@@ -64,7 +62,6 @@ export function renderLoginPage({
           <p class="sub">Use your Timesheet employee email and password.</p>
           ${errHtml}
           ${formDisabled}
-          ${coffee}
         </div>
       </div>
     `,
@@ -291,14 +288,39 @@ function layout({ title, body }) {
 
     .tip {
       margin-top: 1.5rem;
-      padding: 1rem;
+      padding: 1.1rem 1rem 1rem;
       border-radius: 14px;
       background: var(--coffee-bg);
       border: 1px solid rgba(154, 91, 47, 0.2);
       align-self: stretch;
+      display: grid;
+      grid-template-columns: 128px 1fr;
+      gap: 0.85rem 1rem;
+      align-items: center;
     }
+    .tip-gif-wrap {
+      position: relative;
+      width: 128px;
+      height: 160px;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1px solid rgba(154, 91, 47, 0.18);
+      background: #3d5a3a;
+    }
+    .tip-gif {
+      position: absolute;
+      left: 50%;
+      top: 52%;
+      width: 185%;
+      height: 185%;
+      max-width: none;
+      object-fit: cover;
+      object-position: center center;
+      transform: translate(-50%, -50%);
+    }
+    .tip-copy { min-width: 0; }
     .tip-title {
-      margin: 0 0 0.35rem;
+      margin: 0 0 0.25rem;
       font-weight: 650;
       font-size: 0.95rem;
       color: var(--coffee);
@@ -307,7 +329,7 @@ function layout({ title, body }) {
       gap: 0.4rem;
     }
     .tip-meta {
-      margin: 0 0 0.75rem;
+      margin: 0 0 0.7rem;
       font-size: 0.82rem;
       color: rgba(154, 91, 47, 0.85);
       font-family: var(--mono);
@@ -316,6 +338,15 @@ function layout({ title, body }) {
       display: flex;
       flex-wrap: wrap;
       gap: 0.55rem;
+    }
+    @media (max-width: 420px) {
+      .tip {
+        grid-template-columns: 1fr;
+        justify-items: center;
+        text-align: center;
+      }
+      .tip-title { justify-content: center; }
+      .tip-actions { justify-content: center; }
     }
     .coffee {
       display: inline-flex;
@@ -419,9 +450,21 @@ function renderCoffeeTip(tip) {
 
   return `
     <div class="tip">
-      <p class="tip-title"><span aria-hidden="true">☕</span> Buy me a coffee</p>
-      <p class="tip-meta">Support Timesheet MCP — pick an amount</p>
-      <div class="tip-actions">${buttons}</div>
+      <div class="tip-gif-wrap">
+        <img
+          class="tip-gif"
+          src="/gifs/orangutan-come-here.gif"
+          alt="Orangutan beckoning — come tip a coffee"
+          width="128"
+          height="128"
+          decoding="async"
+        />
+      </div>
+      <div class="tip-copy">
+        <p class="tip-title"><span aria-hidden="true">☕</span> Buy me a coffee</p>
+        <p class="tip-meta">Support Timesheet MCP — pick an amount</p>
+        <div class="tip-actions">${buttons}</div>
+      </div>
     </div>
   `;
 }
